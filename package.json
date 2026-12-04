@@ -1,0 +1,6 @@
+{
+  "name": "gentle-procedures-dashboard",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" }
+}

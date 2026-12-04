@@ -1,0 +1,1305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gentle Procedures · Live Performance</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+:root {
+  --color-bg: #FFFFFF; --color-panel: #FFFFFF; --color-fg: #1B1B1B; --color-fg-muted: #727272;
+  --color-border-line: #E4E4E4; --color-ok: #1F7A4D; --color-warn: #A36200; --color-bad: #B3261E;
+  --font-anthropic-sans: "Helvetica Neue", Arial, sans-serif; --font-anthropic-serif: Georgia, serif;
+  --cds-chart-grid: #EDEDED; --cds-chart-axis: #C9C9C9; --cds-surface-popover: #FFFFFF; --cds-border: #E4E4E4;
+  --cds-radius: 8px; --cds-shadow-popover: 0 4px 16px rgba(0,0,0,.08); --cds-pad-xs: 6px; --cds-pad-sm: 10px;
+  --cds-text-secondary: #727272; --cds-font-size-caption: 12px; --cds-dur-slow: .3s;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #131321; --color-panel: #1B1B2B; --color-fg: #FFFFFF; --color-fg-muted: #A9A9B8;
+    --color-border-line: #2E2E42; --color-ok: #5DD39E; --color-warn: #F2B84B; --color-bad: #FF7A70;
+    --cds-chart-grid: #2A2A3C; --cds-chart-axis: #474760; --cds-surface-popover: #22223A; --cds-border: #33334A;
+    --cds-shadow-popover: 0 4px 16px rgba(0,0,0,.4); --cds-text-secondary: #A9A9B8; color-scheme: dark;
+  }
+}
+html, body { margin: 0; background: var(--color-bg); color: var(--color-fg); }
+#dash-root { --dash-gutter: clamp(16px, 4vw, 48px); padding: 24px var(--dash-gutter); box-sizing: border-box; }
+#dash-root *, #dash-root *::before, #dash-root *::after { box-sizing: border-box; }
+.dash-skeleton { position: relative; color: transparent !important; }
+.dash-skeleton::after { content: ''; position: absolute; left: 0; top: 50%; width: min(120px, 60%); height: .8em; transform: translateY(-50%); border-radius: 6px; background: color-mix(in srgb, var(--color-fg) 9%, transparent); }
+.nx-chart.dash-skeleton::after, .nx-plat.dash-skeleton::after, .nx-hl.dash-skeleton::after { top: 0; transform: none; width: 100%; height: 100%; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script>
+// Small runtime for the page: loads each dataset from this site's /api/data endpoint
+// (which reads Windsor.ai server-side) and gives the page dash.data / onData / params.
+window.DASH_TODAY = ''; // empty = use the viewer's real date
+window.dash = (function () {
+  var IDS = ['m_daily','m_ads_daily','m_platform_daily','m_device_daily','m_gender_daily','m_reach','m_regions',
+    'g_daily','g_adgroups_daily','g_ads_daily','g_ad_labels','g_keywords_daily','g_device_daily','g_gender_daily','g_actions_daily','leads'];
+  var cache = {}, listeners = [], params = {}, defaults = {}, queued = false;
+  function fire() {
+    if (queued) return; queued = true;
+    requestAnimationFrame(function () { queued = false; listeners.forEach(function (fn) { try { fn(); } catch (e) { console.error(e); } }); });
+  }
+  function expand(j) {
+    if (Array.isArray(j)) return j;
+    if (j && j.cols && j.rows) return j.rows.map(function (r) { var o = {}; for (var i = 0; i < j.cols.length; i++) o[j.cols[i]] = r[i]; return o; });
+    return [];
+  }
+  function load(id) {
+    if (cache[id]) return;
+    cache[id] = { status: 'loading', data: [] };
+    fetch('/api/data?id=' + encodeURIComponent(id))
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j && j.error ? j.error : 'HTTP ' + r.status); return j; }); })
+      .then(function (j) { cache[id] = { status: 'ok', data: expand(j), updated: j.updated }; fire(); })
+      .catch(function (e) { cache[id] = { status: 'error', data: [], message: String(e) }; console.error(id, e); fire(); });
+  }
+  window.addEventListener('resize', fire);
+  return {
+    data: function (id) { if (IDS.indexOf(id) < 0) return { status: 'missing', data: [] }; load(id); return cache[id]; },
+    onData: function (fn) { listeners.push(fn); fn(); },
+    params: function () { return Object.assign({}, params); },
+    setParams: function (o) { Object.assign(params, o); if (!Object.keys(defaults).length) defaults = Object.assign({}, params); fire(); },
+    resetParams: function () { params = Object.assign({}, defaults); fire(); },
+    setLink: function (name) { try { history.replaceState(null, '', '#' + name); } catch (e) {} }
+  };
+})();
+</script>
+</head>
+<body>
+<div id="dash-root">
+<link rel="stylesheet" href="fonts.css">
+<style>
+#dash-root { --dash-gutter: clamp(16px, 4vw, 48px); }
+.nx {
+  --nx-purple: #9354FF;
+  --nx-techno: #C9AAFF;
+  --nx-gray: #9E9E9E;
+  --nx-tint: color-mix(in srgb, #9354FF 9%, var(--color-panel));
+  --nx-tint-strong: color-mix(in srgb, #9354FF 18%, var(--color-panel));
+  --nx-sans: 'NX Poppins', 'Poppins', var(--font-anthropic-sans);
+  --nx-label: 'NX Chakra', 'Chakra Petch', var(--font-anthropic-sans);
+  font-family: var(--nx-sans);
+  color: var(--color-fg);
+  max-width: 1320px;
+  margin-inline: auto;
+  padding-bottom: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.nx-label { font-family: var(--nx-label); font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--color-fg-muted); margin: 0; }
+.nx-head { padding: 8px 0 24px; }
+.nx-title { font-family: var(--nx-sans); font-weight: 600; font-size: clamp(26px, 3.4vw, 40px); line-height: 1.2; margin: 8px 0 12px; letter-spacing: -0.01em; }
+.nx-take { font-size: 16px; line-height: 24px; color: var(--color-fg-muted); margin: 0; max-width: 62ch; text-wrap: pretty; }
+.nx-take b, .nx .nx-take b { font-weight: 600; color: var(--color-fg); }
+.nx-rule { width: 48px; height: 3px; border-radius: 2px; background: var(--nx-purple); margin-top: 20px; }
+
+.nx-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border-line); margin-bottom: 20px; overflow-x: auto; }
+.nx-tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 14px; font-family: var(--nx-sans); font-size: 15px; font-weight: 500; color: var(--color-fg-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; margin-bottom: -1px; }
+.nx-tab[aria-selected="true"] { color: var(--color-fg); border-bottom-color: var(--nx-purple); }
+.nx-tab:focus-visible, .nx-chip:focus-visible, .nx-btn:focus-visible, .nx-field:focus-visible, .nx-th:focus-visible { outline: 2px solid var(--nx-purple); outline-offset: 2px; }
+.nx-pill { font-family: var(--nx-label); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; background: var(--nx-tint-strong); color: var(--color-fg); }
+
+.nx-filters { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; padding: 16px; background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 12px; margin-bottom: 24px; }
+.nx-fgroup { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.nx-fgroup .nx-label { font-size: 11px; }
+.nx-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.nx-chip { appearance: none; font-family: var(--nx-sans); font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--color-border-line); background: transparent; color: var(--color-fg); cursor: pointer; white-space: nowrap; }
+.nx-chip[aria-pressed="true"] { background: var(--nx-purple); border-color: var(--nx-purple); color: #fff; }
+.nx-field { font-family: var(--nx-sans); font-size: 13px; padding: 6px 10px; border-radius: 4px; border: 1px solid var(--color-border-line); background: var(--color-bg); color: var(--color-fg); min-height: 34px; max-width: 100%; }
+select.nx-field { min-width: 200px; max-width: 320px; }
+.nx-btn { appearance: none; font-family: var(--nx-sans); font-size: 13px; font-weight: 500; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--color-border-line); background: transparent; color: var(--color-fg-muted); cursor: pointer; }
+.nx-spacer { flex: 1 1 0; }
+.nx-period { font-family: var(--nx-label); font-size: 13px; letter-spacing: .02em; color: var(--color-fg-muted); align-self: center; }
+
+.nx-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); gap: 16px; margin-bottom: 16px; }
+.nx-kpi { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 6px; min-height: 132px; }
+.nx-kpi.is-key { background: var(--nx-tint); }
+.nx-kpi-val { font-family: var(--nx-sans); font-weight: 600; font-size: clamp(24px, 2.4vw, 32px); line-height: 1.15; letter-spacing: -0.01em; }
+.nx-kpi.is-key .nx-kpi-val { color: var(--nx-purple); }
+.nx-kpi-sub { font-size: 13px; line-height: 20px; color: var(--color-fg-muted); display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
+.nx-delta { font-weight: 600; }
+.nx-delta.good { color: var(--color-ok); }
+.nx-delta.bad { color: var(--color-bad); }
+.nx-delta.flat { color: var(--color-fg-muted); }
+.nx-also { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 12px 4px 28px; font-size: 13px; color: var(--color-fg-muted); }
+.nx-also b, .nx .nx-also b { color: var(--color-fg); font-weight: 600; margin-left: 6px; }
+
+.nx-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 12px; padding: 24px; min-width: 0; }
+.nx-card-head { display: flex; flex-wrap: wrap; gap: 12px 16px; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
+.nx-h2 { font-family: var(--nx-sans); font-size: 20px; line-height: 28px; font-weight: 500; margin: 4px 0 2px; }
+.nx-note { font-size: 13px; line-height: 20px; color: var(--color-fg-muted); margin: 0; }
+.nx-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 24px; margin-top: 24px; }
+.nx-section { margin-top: 24px; }
+
+.nx-chart { position: relative; min-height: 260px; }
+.nx-chart svg { display: block; overflow: visible; }
+.nx-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); border-radius: var(--cds-radius); box-shadow: var(--cds-shadow-popover); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: 12px; line-height: 18px; white-space: nowrap; opacity: 0; transition: opacity .12s; z-index: 2; }
+.nx-tip .d { color: var(--cds-text-secondary); }
+.nx-tip b { font-weight: 600; }
+.nx-axis text { fill: var(--color-fg-muted); font-size: 11px; font-family: var(--nx-sans); }
+.nx-fail { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: inherit; height: 100%; color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.nx-fail::before { content: ''; width: .375rem; height: .375rem; border-radius: 50%; background: var(--color-bad); }
+
+.nx-plat { display: flex; flex-direction: column; gap: 18px; min-height: 180px; }
+.nx-plat-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: baseline; }
+.nx-plat-name { font-weight: 500; font-size: 14px; }
+.nx-plat-meta { font-size: 13px; color: var(--color-fg-muted); text-align: right; }
+.nx-plat-track { grid-column: 1 / -1; height: 10px; border-radius: 6px; background: color-mix(in srgb, var(--color-fg) 7%, transparent); overflow: hidden; }
+.nx-plat-bar { height: 100%; border-radius: 6px; }
+
+.nx-tablewrap { max-height: 460px; overflow: auto; border-top: 1px solid var(--color-border-line); }
+.nx-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.nx-table th { position: sticky; top: 0; background: var(--color-panel); text-align: right; font-family: var(--nx-label); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-fg-muted); padding: 10px 12px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; z-index: 1; }
+.nx-table th:first-child, .nx-table td:first-child { text-align: left; }
+.nx-table td { padding: 10px 12px; border-bottom: 1px solid var(--color-border-line); text-align: right; white-space: nowrap; }
+.nx-table td:first-child { white-space: normal; min-width: 180px; font-weight: 500; }
+.nx-table td.sec { color: var(--color-fg-muted); font-weight: 400; white-space: normal; min-width: 140px; text-align: left; }
+.nx-table th.sec { text-align: left; }
+.nx-table tbody tr { cursor: default; }
+.nx-table.clickable tbody tr { cursor: pointer; }
+.nx-table tbody tr:hover td { background: color-mix(in srgb, var(--nx-purple) 5%, transparent); }
+.nx-table tbody tr.is-sel td { background: var(--nx-tint); }
+.nx-th { appearance: none; background: none; border: 0; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.nx-th[data-dir="asc"]::after { content: ' ↑'; }
+.nx-th[data-dir="desc"]::after { content: ' ↓'; }
+.nx-cellbar { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.nx-cellbar i { display: inline-block; height: 6px; border-radius: 3px; background: var(--nx-purple); opacity: .85; }
+.nx-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.nx-empty { padding: 24px 12px; color: var(--color-fg-muted); font-size: 13px; text-align: center; }
+
+.nx-pending { padding: 48px 32px; background: var(--nx-tint); border: 1px solid var(--color-border-line); border-radius: 12px; }
+.nx-pending .nx-h2 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 10px 0 8px; }
+.nx-pending p { max-width: 56ch; margin: 0; color: var(--color-fg-muted); line-height: 24px; }
+.nx-foot { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--color-border-line); font-family: var(--nx-label); font-size: 12px; letter-spacing: .02em; color: var(--color-fg-muted); display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+
+[data-dash-source-state=empty] { color: transparent; }
+[data-dash-source-state=refreshing] { opacity: .5; transition: opacity var(--cds-dur-slow); }
+@media (max-width: 560px) {
+  .nx-card { padding: 16px; }
+  select.nx-field { min-width: 0; width: 100%; }
+  .nx-fgroup { width: 100%; }
+  .nx-spacer { display: none; }
+}
+.nx-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.nx-kpi { min-height: 112px; }
+.nx-kpi-note { font-size: 12px; line-height: 16px; color: var(--color-fg-muted); }
+.nx-hl { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 12px 24px; min-height: 60px; }
+.nx-hl li { display: grid; grid-template-columns: 8px 1fr; gap: 12px; align-items: start; font-size: 14px; line-height: 22px; }
+.nx-hl li::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--nx-purple); margin-top: 7px; }
+.nx-hl b, .nx .nx-hl b { font-weight: 600; }
+.nx-insight { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--nx-tint); font-size: 13px; line-height: 20px; min-height: 20px; }
+.nx-insight::before { content: 'KEY INSIGHT'; flex: none; font-family: var(--nx-label); font-size: 10px; font-weight: 600; letter-spacing: .08em; padding: 1px 8px; border-radius: 999px; background: var(--nx-purple); color: #fff; margin-top: 1px; }
+.nx-insight:empty { display: none; }
+.nx-insight b, .nx .nx-insight b { font-weight: 600; }
+.nx-table td .kw-mt { display: block; font-size: 11px; font-weight: 400; color: var(--color-fg-muted); }
+.nx-tablewrap.short { max-height: 360px; }
+#dash-root [hidden] { display: none !important; }
+.nx-grid.nx-full { grid-template-columns: minmax(0, 1fr); }
+.nx-bd .nx-kpi { min-height: 96px; padding: 16px 18px; }
+.nx-bd .nx-kpi-val { font-size: clamp(20px, 2vw, 26px); }
+#lead-kpis .nx-kpi { min-height: 100px; }
+.nx-kpi.is-good .nx-kpi-val { color: var(--color-ok); }
+.nx-kpi.is-bad .nx-kpi-val { color: var(--color-bad); }
+.nx-leadhead { background: color-mix(in srgb, #9354FF 4%, var(--color-panel)); }
+.nx-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--color-fg-muted); }
+.nx-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.nx-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.nx-table td.q { color: var(--color-ok); font-weight: 600; }
+.nx-table td.dq { color: var(--color-bad); }
+.nx-table th.grp, .nx-table td.grp { border-left: 1px solid var(--color-border-line); }
+</style>
+
+<div class="nx">
+  <header class="nx-head" id="top">
+    <p class="nx-label">Gentle Procedures Clinic · Paid media &amp; lead quality</p>
+    <h1 class="nx-title">Gentle Procedures live performance</h1>
+    <p class="nx-take" id="takeaway" data-source="m_daily g_daily">—</p>
+    <div class="nx-rule"></div>
+  </header>
+
+  <nav class="nx-tabs" role="tablist" aria-label="Channel">
+    <button class="nx-tab" role="tab" id="tab-overview" data-tab="overview" aria-selected="true">Overview</button>
+    <button class="nx-tab" role="tab" id="tab-meta" data-tab="meta" aria-selected="false">Meta Ads</button>
+    <button class="nx-tab" role="tab" id="tab-google" data-tab="google" aria-selected="false">Google Ads</button>
+  </nav>
+
+  <section class="nx-filters" id="filters" aria-label="Filters">
+    <div class="nx-fgroup">
+      <span class="nx-label">Date range</span>
+      <div class="nx-chips" id="presets">
+        <button class="nx-chip" data-preset="all">Since launch</button>
+        <button class="nx-chip" data-preset="7">7 days</button>
+        <button class="nx-chip" data-preset="14">14 days</button>
+        <button class="nx-chip" data-preset="30">30 days</button>
+        <button class="nx-chip" data-preset="90">90 days</button>
+        <button class="nx-chip" data-preset="mtd">This month</button>
+        <button class="nx-chip" data-preset="lm">Last month</button>
+      </div>
+    </div>
+    <div class="nx-fgroup">
+      <label class="nx-label" for="f-start">From</label>
+      <input class="nx-field" id="f-start" type="date" min="2020-01-01" max="2099-12-31">
+    </div>
+    <div class="nx-fgroup">
+      <label class="nx-label" for="f-end">To</label>
+      <input class="nx-field" id="f-end" type="date" min="2020-01-01" max="2099-12-31">
+    </div>
+    <div class="nx-fgroup" id="fg-camp">
+      <label class="nx-label" for="f-camp">Campaign</label>
+      <select class="nx-field" id="f-camp"></select>
+    </div>
+    <div class="nx-spacer"></div>
+    <button class="nx-btn" id="f-reset">Reset</button>
+  </section>
+
+  <div id="panel" role="tabpanel" aria-labelledby="tab-overview">
+    <div class="nx-kpis" id="kpis" data-source="m_daily g_daily m_reach">
+      <div class="nx-kpi" id="kpi-spend"><span class="nx-label">Amount spent</span><span class="nx-kpi-val dash-skeleton" data-v="spend">—</span><span class="nx-kpi-note" data-n="spend"></span></div>
+      <div class="nx-kpi" id="kpi-clicks"><span class="nx-label">Clicks</span><span class="nx-kpi-val dash-skeleton" data-v="clicks">—</span><span class="nx-kpi-note" data-n="clicks"></span></div>
+      <div class="nx-kpi" id="kpi-impressions"><span class="nx-label">Impressions</span><span class="nx-kpi-val dash-skeleton" data-v="impressions">—</span><span class="nx-kpi-note" data-n="impressions"></span></div>
+      <div class="nx-kpi" id="kpi-ctr"><span class="nx-label">CTR</span><span class="nx-kpi-val dash-skeleton" data-v="ctr">—</span><span class="nx-kpi-note" data-n="ctr"></span></div>
+      <div class="nx-kpi" id="kpi-reach"><span class="nx-label">Reach</span><span class="nx-kpi-val dash-skeleton" data-v="reach">—</span><span class="nx-kpi-note" data-n="reach"></span></div>
+      <div class="nx-kpi is-key" id="kpi-leads"><span class="nx-label" data-lbl="leads">Results</span><span class="nx-kpi-val dash-skeleton" data-v="leads">—</span><span class="nx-kpi-note" data-n="leads"></span></div>
+      <div class="nx-kpi" id="kpi-cpl"><span class="nx-label" data-lbl="cpl">Cost per result</span><span class="nx-kpi-val dash-skeleton" data-v="cpl">—</span><span class="nx-kpi-note" data-n="cpl"></span></div>
+    </div>
+    <p class="nx-label" style="margin:4px 0 10px" id="bd-label">Results by type</p>
+    <div class="nx-kpis nx-bd" id="bd-kpis" data-source="m_daily g_daily"></div>
+    <div class="nx-also" id="also" data-source="m_daily g_daily">
+      <span>Cost per click<b class="dash-skeleton" data-v="cpc">—</b></span>
+      <span>Cost per 1,000 impressions<b class="dash-skeleton" data-v="cpm">—</b></span>
+      <span id="also-link">Link clicks<b class="dash-skeleton" data-v="link_clicks">—</b></span>
+    </div>
+
+    <section class="nx-card" id="highlights">
+      <p class="nx-label">Highlights</p>
+      <h2 class="nx-h2" id="hl-title" style="margin-bottom:16px">What's working</h2>
+      <ul class="nx-hl dash-skeleton" id="hl-list" data-source="m_daily g_daily"></ul>
+    </section>
+
+    <div id="lead-block" data-source="leads">
+      <section class="nx-card nx-section nx-leadhead">
+        <p class="nx-label">Lead quality · from the clinic's lead sheet</p>
+        <h2 class="nx-h2">How many leads were qualified and booked</h2>
+        <p class="nx-note">Every WhatsApp chat, phone call and website form the clinic team logged and qualified in the selected period. Counts only; no personal details are shown.</p>
+        <div class="nx-kpis" id="lead-kpis" style="margin:18px 0 0"></div>
+        <p class="nx-insight" id="lead-insight"></p>
+      </section>
+
+      <section class="nx-card nx-section" id="dest">
+        <div class="nx-card-head"><div>
+          <p class="nx-label">Destination</p>
+          <h2 class="nx-h2">Which destination brings qualified leads</h2>
+          <p class="nx-note">What the ad platforms reported for each destination, next to the leads the clinic logged and qualified. Click a column to sort.</p>
+        </div></div>
+        <div class="nx-tablewrap short"><table class="nx-table" id="dest-table"><thead></thead><tbody></tbody></table></div>
+        <p class="nx-insight" id="dest-insight"></p>
+      </section>
+
+      <div class="nx-grid">
+        <section class="nx-card" id="lsrc">
+          <div class="nx-card-head"><div>
+            <p class="nx-label">Platforms</p>
+            <h2 class="nx-h2">Leads by platform</h2>
+            <p class="nx-note" id="lsrc-note">Website forms are matched to a platform by their tracking tags (gclid / UTM). WhatsApp and call leads are logged without a source.</p>
+          </div></div>
+          <div class="nx-tablewrap short"><table class="nx-table" id="lsrc-table"><thead></thead><tbody></tbody></table></div>
+          <p class="nx-insight" id="lsrc-insight"></p>
+        </section>
+        <section class="nx-card" id="lout">
+          <div class="nx-card-head"><div>
+            <p class="nx-label">Bookings</p>
+            <h2 class="nx-h2">Lead outcomes</h2>
+            <p class="nx-note">Latest outcome recorded by the clinic team for each lead.</p>
+          </div></div>
+          <div class="nx-plat" id="lout-list"></div>
+        </section>
+      </div>
+
+      <section class="nx-card nx-section" id="ltrend">
+        <div class="nx-card-head"><div>
+          <p class="nx-label">Weekly trend</p>
+          <h2 class="nx-h2">Leads per week by status</h2>
+          <p class="nx-note">All destinations; weeks start on Monday.</p>
+        </div>
+        <div class="nx-legend" id="ltrend-legend"></div></div>
+        <div class="nx-chart" id="ltrend-chart"></div>
+      </section>
+
+      <div class="nx-grid">
+        <section class="nx-card" id="lcamp">
+          <div class="nx-card-head"><div>
+            <p class="nx-label">Campaigns</p>
+            <h2 class="nx-h2">Website-form leads by campaign</h2>
+            <p class="nx-note">From the utm_campaign tag on each form lead.</p>
+          </div></div>
+          <div class="nx-tablewrap short"><table class="nx-table" id="lcamp-table"><thead></thead><tbody></tbody></table></div>
+        </section>
+        <section class="nx-card" id="lmkt">
+          <div class="nx-card-head"><div>
+            <p class="nx-label">Markets</p>
+            <h2 class="nx-h2">UAE vs international numbers</h2>
+            <p class="nx-note">From the lead's phone country code, all destinations.</p>
+          </div></div>
+          <div class="nx-tablewrap short"><table class="nx-table" id="lmkt-table"><thead></thead><tbody></tbody></table></div>
+          <p class="nx-insight" id="lmkt-insight"></p>
+        </section>
+      </div>
+    </div>
+
+    <section class="nx-card nx-section" id="trend">
+      <div class="nx-card-head">
+        <div>
+          <p class="nx-label">Daily trend</p>
+          <h2 class="nx-h2" id="trend-title">Results per day</h2>
+          <p class="nx-note" id="trend-note">Selected period, by day.</p>
+        </div>
+        <div class="nx-chips" id="metric-chips" role="group" aria-label="Metric">
+          <button class="nx-chip" data-metric="spend">Amount spent</button>
+          <button class="nx-chip" data-metric="clicks">Clicks</button>
+          <button class="nx-chip" data-metric="impressions">Impressions</button>
+          <button class="nx-chip" data-metric="ctr">CTR</button>
+          <button class="nx-chip" data-metric="leads" data-lbl="leads">Results</button>
+          <button class="nx-chip" data-metric="cpl" data-lbl="cpl">Cost per result</button>
+        </div>
+      </div>
+      <div class="nx-chart dash-skeleton" id="trend-chart" data-source="m_daily g_daily"></div>
+    </section>
+
+    <section class="nx-card nx-section" id="campaigns">
+      <div class="nx-card-head"><div>
+        <p class="nx-label" id="camp-label">Campaigns</p>
+        <h2 class="nx-h2" id="camp-title">Performance by campaign</h2>
+        <p class="nx-note" id="camp-note">Selected period.</p>
+      </div></div>
+      <div class="nx-tablewrap" id="camp-wrap" data-source="m_daily g_daily m_reach"><table class="nx-table clickable" id="camp-table"><thead></thead><tbody></tbody></table></div>
+      <p class="nx-insight" id="camp-insight"></p>
+    </section>
+
+    <div class="nx-grid nx-full">
+      <section class="nx-card" id="platforms">
+        <div class="nx-card-head"><div>
+          <p class="nx-label" id="split-label">Placements</p>
+          <h2 class="nx-h2" id="split-title">Spend by platform</h2>
+          <p class="nx-note" id="split-note">Share of spend in the selected period.</p>
+        </div></div>
+        <div class="nx-plat dash-skeleton" id="plat-list" data-source="m_platform_daily g_daily"></div>
+      </section>
+      <section class="nx-card" id="regions">
+        <div class="nx-card-head"><div>
+          <p class="nx-label">Regions</p>
+          <h2 class="nx-h2">Performance by region</h2>
+          <p class="nx-note" id="reg-note">UAE emirates and other countries. Click a column to sort.</p>
+        </div></div>
+        <div class="nx-tablewrap short" id="reg-wrap" data-source="m_regions"><table class="nx-table" id="reg-table"><thead></thead><tbody></tbody></table></div>
+        <p class="nx-insight" id="reg-insight"></p>
+      </section>
+    </div>
+
+    <div class="nx-grid nx-full" id="audience-grid">
+      <section class="nx-card" id="devices">
+        <div class="nx-card-head"><div>
+          <p class="nx-label">Devices</p>
+          <h2 class="nx-h2">Performance by device</h2>
+          <p class="nx-note" id="dev-note">Selected period. Click a column to sort.</p>
+        </div></div>
+        <div class="nx-tablewrap short" id="dev-wrap"><table class="nx-table" id="dev-table"><thead></thead><tbody></tbody></table></div>
+        <p class="nx-insight" id="dev-insight"></p>
+      </section>
+      <section class="nx-card" id="genders">
+        <div class="nx-card-head"><div>
+          <p class="nx-label">Audience</p>
+          <h2 class="nx-h2">Performance by gender</h2>
+          <p class="nx-note" id="gen-note">Selected period. Click a column to sort.</p>
+        </div></div>
+        <div class="nx-tablewrap short" id="gen-wrap"><table class="nx-table" id="gen-table"><thead></thead><tbody></tbody></table></div>
+        <p class="nx-insight" id="gen-insight"></p>
+      </section>
+    </div>
+
+    <section class="nx-card nx-section" id="adsets">
+      <div class="nx-card-head"><div>
+        <p class="nx-label">Detail</p>
+        <h2 class="nx-h2" id="as-title">Ad set performance</h2>
+        <p class="nx-note">Selected period. Click a column to sort; search by name.</p>
+      </div>
+      <div class="nx-tools"><input class="nx-field" id="as-search" type="search" placeholder="Search" aria-label="Search"></div></div>
+      <div class="nx-tablewrap" id="as-wrap"><table class="nx-table" id="as-table"><thead></thead><tbody></tbody></table></div>
+      <p class="nx-insight" id="as-insight"></p>
+    </section>
+
+    <section class="nx-card nx-section" id="ads">
+      <div class="nx-card-head"><div>
+        <p class="nx-label">Detail</p>
+        <h2 class="nx-h2" id="ad-title">Ad performance</h2>
+        <p class="nx-note" id="ad-note">Selected period. Click a column to sort; search by name.</p>
+      </div>
+      <div class="nx-tools"><input class="nx-field" id="ad-search" type="search" placeholder="Search" aria-label="Search"></div></div>
+      <div class="nx-tablewrap" id="ad-wrap"><table class="nx-table" id="ad-table"><thead></thead><tbody></tbody></table></div>
+      <p class="nx-insight" id="ad-insight"></p>
+    </section>
+
+    <section class="nx-card nx-section" id="actions">
+      <div class="nx-card-head"><div>
+        <p class="nx-label">Conversion actions</p>
+        <h2 class="nx-h2" id="act-title">Conversions by action</h2>
+        <p class="nx-note">Every Google Ads conversion action by its exact name, as All conversions (primary and secondary). Click a column to sort.</p>
+      </div></div>
+      <div class="nx-tablewrap short"><table class="nx-table" id="act-table"><thead></thead><tbody></tbody></table></div>
+      <p class="nx-insight" id="act-insight"></p>
+    </section>
+
+    <section class="nx-card nx-section" id="keywords">
+      <div class="nx-card-head"><div>
+        <p class="nx-label">Search</p>
+        <h2 class="nx-h2">Keyword performance</h2>
+        <p class="nx-note">Search campaigns, selected period. Click a column to sort; search by keyword, ad group or campaign.</p>
+      </div>
+      <div class="nx-tools"><input class="nx-field" id="kw-search" type="search" placeholder="Search" aria-label="Search"></div></div>
+      <div class="nx-tablewrap" id="kw-wrap"><table class="nx-table" id="kw-table"><thead></thead><tbody></tbody></table></div>
+      <p class="nx-insight" id="kw-insight"></p>
+    </section>
+
+    <section class="nx-card nx-section" id="definitions">
+      <p class="nx-label">Definitions</p>
+      <p class="nx-note" id="defs" style="margin-top:8px"></p>
+    </section>
+  </div>
+
+  <footer class="nx-foot">
+    <span id="foot-period">Prepared by NEXA</span>
+    <span id="foot-updated">Meta Ads · Google Ads</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  // ---------- Data helpers (filtering happens in the page, from saved daily rows) ----------
+  const rowsOf = (id) => { const d = dash.data(id); return d.status === 'ok' && Array.isArray(d.data) ? d.data : []; };
+  const day = (r) => String(r.date).slice(0, 10);
+  const inRange = (rows, s, e) => rows.filter((r) => { const d = day(r); return d >= s && d <= e; });
+  const num = (v) => Number(v) || 0;
+  const withRatios = (t) => ({ ...t,
+    ctr: t.impressions ? t.clicks / t.impressions : null,
+    cpc: t.clicks ? t.spend / t.clicks : null,
+    cpl: t.leads ? t.spend / t.leads : null,
+    cpm: t.impressions ? (t.spend / t.impressions) * 1000 : null });
+  const BD = ['wa', 'call', 'form', 'map', 'gmap', 'amap', 'waze', 'email', 'other'];
+  const add = (t, r) => { t.spend += num(r.spend); t.impressions += num(r.impressions); t.clicks += num(r.clicks); t.link_clicks += num(r.link_clicks); t.leads += num(r.results); BD.forEach((k) => { t[k] += num(r[k]); }); return t; };
+  const zero = () => ({ spend: 0, impressions: 0, clicks: 0, link_clicks: 0, leads: 0, wa: 0, call: 0, form: 0, map: 0, gmap: 0, amap: 0, waze: 0, email: 0, other: 0 });
+  const sumRows = (rows) => withRatios(rows.reduce(add, zero()));
+  const groupSum = (rows, keyFn, base) => {
+    const m = new Map();
+    rows.forEach((r) => { const k = keyFn(r); m.set(k, add(m.get(k) || { ...base(r), ...zero() }, r)); });
+    return [...m.values()].map(withRatios);
+  };
+  const statusOf = (...ids) => { const st = ids.map((i) => dash.data(i).status); return st.includes('error') ? 'error' : st.every((x) => x === 'ok') ? 'ok' : 'loading'; };
+  const uniq = (a) => a.filter((v, i) => v && a.indexOf(v) === i);
+
+  // ---------- Channels ----------
+  const CH = {
+    overview: { daily: ['m_daily', 'g_daily'], split: ['m_platform_daily', 'g_daily'], region: ['M', 'G'],
+      bd: [['wa', 'WhatsApp'], ['call', 'Calls'], ['form', 'Form submissions'], ['map', 'Map clicks'], ['email', 'Email clicks']],
+      bdNote: { wa: 'Meta chats + Google clicks', call: 'Meta calls + Google call clicks', form: 'Google Ads, website form', map: 'Google, Apple & Waze', email: 'Google Ads' },
+      lbl: { leads: 'Total results', cpl: 'Cost per result', leadsShort: 'Results', cplShort: 'Cost / result' },
+      lw: 'results', lw1: 'result', chan: 'across Meta and Google Ads',
+      defs: 'Results add Meta WhatsApp conversations started and calls placed to every Google Ads conversion (website form submissions, WhatsApp clicks, call clicks, map clicks and email clicks). Cost per result is amount spent divided by results. Lead-quality figures come from the clinic’s lead sheet (website forms, call log and WhatsApp/Convo AI log) and use the status the clinic team set: Qualified, Disqualified (“Unqualified” in the sheet) or In process. A lead is counted as booked when its latest outcome is “Booked”. Cost per qualified lead is total ad spend divided by all qualified leads in the sheet, including leads that did not come from ads. Website-form leads are matched to a platform by their gclid / UTM tags; WhatsApp and call leads are logged without a source. Reach is unique people reached by Meta. Amounts are in AED.' },
+    meta: { daily: ['m_daily'], split: ['m_platform_daily'], region: ['M'], device: 'm_device_daily', gender: 'm_gender_daily', adset: 'm_ads_daily', ad: 'm_ads_daily',
+      bd: [['wa', 'WhatsApp chats'], ['call', 'Calls placed']],
+      bdNote: { wa: 'Conversations started', call: 'Taps on the call button' },
+      lbl: { leads: 'Results', cpl: 'Cost per result', leadsShort: 'Results', cplShort: 'Cost / result' },
+      lw: 'results', lw1: 'result', chan: 'on Meta',
+      defs: 'Results are WhatsApp conversations started (a person messaged the clinic after at least 7 days of no conversation) plus calls placed from the ad’s call button. Cost per result is amount spent divided by results. CTR is clicks (all) divided by impressions. Reach is unique people reached, as reported by Meta for the preset ranges. Meta does not report WhatsApp conversations or calls by region, so the region table shows spend and clicks only. Amounts are in AED.' },
+    google: { daily: ['g_daily'], split: ['g_daily'], region: ['G'], device: 'g_device_daily', gender: 'g_gender_daily', adset: 'g_adgroups_daily', ad: 'g_ads_daily', labels: 'g_ad_labels', kw: 'g_keywords_daily',
+      bd: [['form', 'Book a Visit form'], ['wa', 'WhatsApp clicks'], ['call', 'Phone clicks'], ['gmap', 'Google Maps clicks'], ['amap', 'Apple Maps clicks'], ['waze', 'Waze clicks'], ['email', 'Email clicks']],
+      bdNote: { form: 'Book a Visit Form Submit', wa: 'whatsapp_clicks', call: 'Phone Click', gmap: 'google map click', amap: 'apple map click', waze: 'waze click', email: 'Email Click' },
+      lbl: { leads: 'Conversions', cpl: 'Cost per conversion', leadsShort: 'Conv.', cplShort: 'Cost / conv.' },
+      lw: 'conversions', lw1: 'conversion', chan: 'on Google Ads',
+      defs: 'Conversions are Google Ads “All conversions” for every conversion action, each shown separately: Book a Visit Form Submit, whatsapp_clicks, Phone Click, google map click, apple map click, waze click and Email Click. All conversions include secondary actions: since 29 October 2026 only the Book a Visit form is a primary conversion in the account, so WhatsApp, phone and map clicks appear in Google Ads under “All conv.” and not under “Conversions”. Cost per conversion is amount spent divided by all conversions; cost per type divides spend by that type alone. Performance Max campaigns appear as asset groups at ad group and ad level, and do not report keywords or gender. Google Ads does not report reach for Search and Performance Max. Amounts are in AED.' },
+  };
+  const metaDaily = () => rowsOf('m_daily').map((r) => ({ ...r, channel: 'Meta Ads' }));
+  const gConv = (r) => r;
+  const googleDaily = () => rowsOf('g_daily').map((r) => ({ ...r, channel: 'Google Ads' }));
+  const dailyRows = (ch) => (ch === 'meta' ? metaDaily() : ch === 'google' ? googleDaily() : [...metaDaily(), ...googleDaily()]);
+  const splitRows = (ch) => {
+    const m = () => rowsOf('m_platform_daily').map((r) => ({ ...r, split: r.publisher_platform, ch: 'Meta' }));
+    const g = () => googleDaily().map((r) => ({ ...r, split: r.campaign_type, ch: 'Google' }));
+    return ch === 'meta' ? m() : ch === 'google' ? g() : [...m(), ...g()];
+  };
+  const fromCh = (id) => rowsOf(id);
+
+  // Meta reach: unique people per saved window (preset ranges only)
+  const reachRows = (p) => rowsOf('m_reach').filter((r) => r.start === p.start && r.end === p.end);
+  const reachOf = (p, level, match) => { const r = reachRows(p).find((x) => x.level === level && match(x)); return r ? num(r.reach) : null; };
+
+  // ---------- Formatting ----------
+  const f0 = d3.format(',.0f');
+  const f2 = d3.format(',.2f');
+  const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+  const fmt = {
+    spend: (v) => (v == null ? '—' : 'AED ' + f0(v)),
+    money2: (v) => (v == null ? '—' : 'AED ' + f2(v)),
+    int: (v) => (v == null ? '—' : f0(v)),
+    big: (v) => (v == null ? '—' : v >= 10000 ? compact.format(v) : f0(v)),
+    pct: (v) => (v == null ? '—' : d3.format('.2%')(v)),
+    share: (v) => (v == null ? '—' : d3.format('.0%')(v)),
+  };
+  const byField = { spend: fmt.spend, leads: fmt.int, cpl: fmt.money2, clicks: fmt.int, ctr: fmt.pct, impressions: fmt.big, reach: fmt.big, cpc: fmt.money2, cpm: fmt.money2, link_clicks: fmt.int };
+  const parseDay = d3.timeParse('%Y-%m-%d');
+  const isoDay = d3.timeFormat('%Y-%m-%d');
+  const niceDay = d3.timeFormat('%-d %b %Y');
+  const shortDay = d3.timeFormat('%-d %b');
+  const shortCamp = (c) => String(c || '').replace(/^GPS\s*-\s*/i, '').replace(/\s+\d{2}-\d{2}-\d{2}$/, '').trim();
+
+  // ---------- Filters ----------
+  const DAY = 864e5;
+  const addDays = (d, n) => d3.timeDay.offset(d, n);
+  const today = () => d3.timeDay.floor(window.DASH_TODAY ? d3.timeParse('%Y-%m-%d')(window.DASH_TODAY) : new Date());
+  const rangeParams = (start, end, preset) => ({ start: isoDay(start), end: isoDay(end), preset: preset || null });
+  const START_DAY = '2026-10-01';
+  const presetRange = (p) => {
+    const y = addDays(today(), -1);
+    if (p === 'all') return [d3.timeParse('%Y-%m-%d')(START_DAY), y];
+    if (p === 'mtd') { const s = d3.timeMonth.floor(today()); return [s, s > y ? s : y]; }
+    if (p === 'lm') { const s = d3.timeMonth.offset(d3.timeMonth.floor(today()), -1); return [s, addDays(d3.timeMonth.floor(today()), -1)]; }
+    const n = +p; return [addDays(y, -(n - 1)), y];
+  };
+  const applyPreset = (p) => { const [s, e] = presetRange(p); dash.setParams(rangeParams(s, e, p)); };
+  const setDefaults = () => { applyPreset('all'); dash.setParams({ campaign: 'All' }); };
+  setDefaults();
+
+  const elStart = document.getElementById('f-start');
+  const elEnd = document.getElementById('f-end');
+  const elCamp = document.getElementById('f-camp');
+  document.getElementById('presets').addEventListener('click', (e) => { const b = e.target.closest('[data-preset]'); if (b) applyPreset(b.dataset.preset); });
+  const onDate = () => {
+    const s = elStart.value && elStart.validity.valid ? parseDay(elStart.value) : null;
+    const en = elEnd.value && elEnd.validity.valid ? parseDay(elEnd.value) : null;
+    if (!s || !en || s.getFullYear() < 2020 || en.getFullYear() < 2020 || s > en) return;
+    dash.setParams(rangeParams(s, en, null));
+  };
+  elStart.addEventListener('change', onDate);
+  elEnd.addEventListener('change', onDate);
+  const showDates = () => {
+    const p = dash.params();
+    if (document.activeElement !== elStart) elStart.value = p.start || '';
+    if (document.activeElement !== elEnd) elEnd.value = p.end || '';
+  };
+  elStart.addEventListener('blur', showDates);
+  elEnd.addEventListener('blur', showDates);
+  elCamp.addEventListener('change', () => dash.setParams({ campaign: elCamp.value || 'All' }));
+
+  // ---------- UI state ----------
+  let tab = 'overview';
+  let metric = 'leads';
+  const SORTS = {};
+  const sortOf = (id) => (SORTS[id] = SORTS[id] || { k: 'spend', dir: 'desc' });
+  const searches = { as: document.getElementById('as-search'), ad: document.getElementById('ad-search'), kw: document.getElementById('kw-search') };
+  Object.values(searches).forEach((el) => el.addEventListener('input', () => draw()));
+  document.getElementById('f-reset').addEventListener('click', () => {
+    dash.resetParams(); setDefaults();
+    metric = 'leads'; Object.values(searches).forEach((el) => { el.value = ''; });
+    Object.keys(SORTS).forEach((k) => delete SORTS[k]); draw();
+  });
+  const showTab = (t) => {
+    tab = CH[t] ? t : 'overview';
+    document.querySelectorAll('.nx-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    document.getElementById('panel').setAttribute('aria-labelledby', 'tab-' + tab);
+    Object.values(searches).forEach((el) => { el.value = ''; });
+    dash.setLink(tab);
+    if ((dash.params().campaign || 'All') !== 'All') dash.setParams({ campaign: 'All' }); else draw();
+  };
+  document.querySelector('.nx-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+  document.getElementById('metric-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-metric]'); if (b) { metric = b.dataset.metric; draw(); } });
+  document.getElementById('camp-table').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-key]'); if (!tr) return;
+    if (tab === 'overview') { showTab(tr.dataset.key === 'Google Ads' ? 'google' : 'meta'); return; }
+    const cur = dash.params().campaign || 'All';
+    dash.setParams({ campaign: cur === tr.dataset.key ? 'All' : tr.dataset.key });
+  });
+
+  // ---------- Generic sortable table ----------
+  const failLine = (el) => { const d = document.createElement('div'); d.className = 'nx-fail'; d.textContent = 'Failed to load'; el.replaceChildren(d); };
+  const settle = (el, status) => { if (status !== 'loading') el.classList.remove('dash-skeleton'); else el.classList.add('dash-skeleton'); };
+  const campOf = () => dash.params().campaign || 'All';
+  const td = (t, cls) => { const c = document.createElement('td'); c.textContent = t; if (cls) c.className = cls; return c; };
+  const msgRow = (tb, cols, text, fail) => { const tr = document.createElement('tr'); const c = document.createElement('td'); c.colSpan = cols; if (fail) failLine(c); else { c.className = 'nx-empty'; c.textContent = text; } tr.appendChild(c); tb.replaceChildren(tr); };
+  const sortRows = (rows, st, textKeys) => {
+    const isNum = !textKeys.includes(st.k);
+    return rows.slice().sort((a, b) => {
+      const va = a[st.k], vb = b[st.k];
+      if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
+      const c = isNum ? va - vb : String(va).localeCompare(String(vb));
+      return st.dir === 'asc' ? c : -c;
+    });
+  };
+  // cols: [{k, label, cell(r) -> string|Node, cls, text:true}]
+  const renderTable = (tableId, cols, rows, status, opts = {}) => {
+    const table = document.getElementById(tableId);
+    const st = sortOf(tableId);
+    if (!cols.some((c) => c.k === st.k)) { st.k = 'spend'; st.dir = 'desc'; }
+    const textKeys = cols.filter((c) => c.text).map((c) => c.k);
+    const tr = document.createElement('tr');
+    cols.forEach((c) => {
+      const th = document.createElement('th'); if (c.cls) th.className = c.cls;
+      const b = document.createElement('button'); b.className = 'nx-th'; b.textContent = c.label;
+      b.dataset.dir = st.k === c.k ? st.dir : '';
+      th.setAttribute('aria-sort', st.k === c.k ? (st.dir === 'asc' ? 'ascending' : 'descending') : 'none');
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); if (st.k === c.k) st.dir = st.dir === 'desc' ? 'asc' : 'desc'; else { st.k = c.k; st.dir = c.text ? 'asc' : 'desc'; } draw(); });
+      th.appendChild(b); tr.appendChild(th);
+    });
+    table.querySelector('thead').replaceChildren(tr);
+    const tb = table.querySelector('tbody');
+    if (status === 'error') { msgRow(tb, cols.length, '', true); return []; }
+    if (status !== 'ok') { tb.replaceChildren(); return []; }
+    let out = sortRows(rows, st, textKeys);
+    if (opts.limit) out = out.slice(0, opts.limit);
+    if (!out.length) { msgRow(tb, cols.length, opts.empty || 'No delivery in this period.'); return out; }
+    tb.replaceChildren(...out.map((r) => {
+      const row = document.createElement('tr');
+      if (opts.key) row.dataset.key = r[opts.key];
+      if (opts.selected && r[opts.key] === opts.selected) row.classList.add('is-sel');
+      cols.forEach((c) => {
+        const v = c.cell(r);
+        if (v instanceof Node) { const cell = document.createElement('td'); if (c.cls) cell.className = c.cls; cell.appendChild(v); row.appendChild(cell); }
+        else row.appendChild(td(v, c.cls));
+      });
+      return row;
+    }));
+    return out;
+  };
+  const SHORT_ = () => ({ wa: 'WhatsApp', call: tab === 'meta' ? 'Calls' : 'Phone', form: 'Form', map: 'Maps', gmap: 'Google Maps', amap: 'Apple Maps', waze: 'Waze', email: 'Email' });
+  const metricCols = (withReach, L, noBd) => [
+    { k: 'spend', label: 'Amount spent', cell: (r) => fmt.spend(r.spend) },
+    { k: 'clicks', label: 'Clicks', cell: (r) => fmt.int(r.clicks) },
+    { k: 'impressions', label: 'Impressions', cell: (r) => fmt.int(r.impressions) },
+    { k: 'ctr', label: 'CTR', cell: (r) => fmt.pct(r.ctr) },
+    ...(withReach ? [{ k: 'reach', label: 'Reach', cell: (r) => (r.reach == null ? '—' : fmt.int(r.reach)) }] : []),
+    ...((noBd ? [] : CH[tab].bd).map(([k]) => ({ k, label: SHORT_()[k] || k, cell: (r) => fmt.int(r[k]) }))),
+    { k: 'leads', label: L.leadsShort, cell: (r) => fmt.int(r.leads) },
+    { k: 'cpl', label: L.cplShort, cell: (r) => fmt.money2(r.cpl) },
+  ];
+
+  // ---------- Positive insights ----------
+  const setInsight = (id, parts) => {
+    const el = document.getElementById(id);
+    if (!parts || !parts.length) { el.replaceChildren(); return; }
+    const span = document.createElement('span');
+    parts.forEach((x) => { if (typeof x === 'string') span.append(x); else { const b = document.createElement('b'); b.textContent = x.b; span.append(b); } });
+    el.replaceChildren(span);
+  };
+  // rows: aggregated with name; returns parts highlighting the strongest performer and the most efficient one
+  const insightParts = (rows, nameFn, what) => {
+    const cfg = CH[tab];
+    const tot = d3.sum(rows, (r) => r.leads), totS = d3.sum(rows, (r) => r.spend) || 1;
+    const best = rows.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads)[0];
+    if (best) {
+      const parts = [{ b: nameFn(best) }, ' led ' + what + ' with ', { b: fmt.int(best.leads) + ' ' + cfg.lw }];
+      if (tot > 0 && rows.length > 1) parts.push(' (' + fmt.share(best.leads / tot) + ' of the total)');
+      const eff = rows.filter((r) => r !== best && r.leads >= 2 && r.spend >= totS * 0.05 && best.cpl != null && r.cpl < best.cpl).sort((a, b) => a.cpl - b.cpl)[0];
+      if (eff) parts.push('; ', { b: nameFn(eff) }, ' was the most cost-efficient at ', { b: fmt.money2(eff.cpl) }, ' per ' + cfg.lw1 + '.');
+      else parts.push(' at ', { b: fmt.money2(best.cpl) }, ' per ' + cfg.lw1 + '.');
+      return parts;
+    }
+    const eng = rows.filter((r) => r.clicks > 0).sort((a, b) => b.clicks - a.clicks)[0];
+    if (eng) return [{ b: nameFn(eng) }, ' drove the most engagement ' + what + ' with ', { b: fmt.int(eng.clicks) + ' clicks' }, ' at a ', { b: fmt.pct(eng.ctr) }, ' click-through rate.'];
+    return null;
+  };
+
+  // ---------- Highlights ----------
+  const bullet = (parts) => { const li = document.createElement('li'); const span = document.createElement('span');
+    parts.forEach((x) => { if (typeof x === 'string') span.append(x); else { const b = document.createElement('b'); b.textContent = x.b; span.append(b); } });
+    li.appendChild(span); return li; };
+  const platName = { facebook: 'Facebook', instagram: 'Instagram', audience_network: 'Audience Network', messenger: 'Messenger', threads: 'Threads',
+    PERFORMANCE_MAX: 'Performance Max', SEARCH: 'Search', DISPLAY: 'Display', VIDEO: 'YouTube', DEMAND_GEN: 'Demand Gen', SHOPPING: 'Shopping' };
+  const platColor = { facebook: '#9354FF', instagram: '#C9AAFF', audience_network: '#9E9E9E', messenger: '#683EB5', threads: '#727272',
+    PERFORMANCE_MAX: '#683EB5', SEARCH: '#AE7FFF', DISPLAY: '#9E9E9E', VIDEO: '#C9C9C9', DEMAND_GEN: '#727272', SHOPPING: '#474747' };
+  const devName = { android_smartphone: 'Android phone', iphone: 'iPhone', ipad: 'iPad', android_tablet: 'Android tablet', desktop: 'Desktop', other: 'Other',
+    MOBILE: 'Mobile', DESKTOP: 'Desktop', TABLET: 'Tablet', CONNECTED_TV: 'Connected TV', OTHER: 'Other', UNKNOWN: 'Unknown' };
+  const genName = { female: 'Female', male: 'Male', unknown: 'Not specified', FEMALE: 'Female', MALE: 'Male', UNDETERMINED: 'Not specified' };
+
+  const regionRows = (p) => {
+    const chs = CH[tab].region;
+    const rows = inRange(rowsOf('m_regions'), p.start, p.end).filter((r) => chs.includes(r.ch))
+      .map((r) => ({ ...r, label: r.country === 'United Arab Emirates' ? r.region : r.country, uae: r.country === 'United Arab Emirates' }));
+    return groupSum(rows, (r) => r.label, (r) => ({ label: r.label, uae: r.uae }));
+  };
+  const campTop = (p) => groupSum(inRange(dailyRows('overview'), p.start, p.end), (r) => r.channel + '|' + r.campaign, (r) => ({ campaign: r.campaign }));
+
+  const drawHighlights = (p, camp, cur, campRows, reachTotal) => {
+    const ul = document.getElementById('hl-list');
+    const cfg = CH[tab];
+    const st = statusOf(...cfg.daily);
+    settle(ul, st);
+    if (st === 'error') { failLine(ul); return; }
+    if (st !== 'ok') { ul.replaceChildren(); return; }
+    const L = cfg.lbl, out = [];
+    if (cur.spend > 0) out.push(bullet([{ b: fmt.spend(cur.spend) }, ' invested ' + cfg.chan + (camp === 'All' ? '' : ' in ' + camp) + ', generating ', { b: fmt.int(cur.leads) + ' ' + cfg.lw }, ...(cur.cpl != null ? [' at ', { b: fmt.money2(cur.cpl) }, ' per ' + cfg.lw1 + '.'] : ['.'])]));
+    if (reachTotal != null && reachTotal > 0) out.push(bullet(['Meta ads reached ', { b: fmt.int(reachTotal) + ' unique people' }, ', with ', { b: fmt.int(cur.clicks) + ' clicks' }, ' overall.']));
+    else if (cur.clicks > 0) out.push(bullet([{ b: fmt.int(cur.clicks) + ' clicks' }, ' from ', { b: fmt.int(cur.impressions) + ' impressions' }, ', a click-through rate of ', { b: fmt.pct(cur.ctr) }, '.']));
+    if (tab === 'overview') {
+      const g = campRows.find((r) => r.campaign === 'Google Ads'), m = campRows.find((r) => r.campaign === 'Meta Ads');
+      if (g && m && (g.leads + m.leads) > 0) out.push(bullet(['Both channels are contributing: ', { b: fmt.int(m.leads) + ' Meta results' }, ' (WhatsApp chats and calls) and ', { b: fmt.int(g.leads) + ' Google Ads conversions' }, '.']));
+    }
+    const camps = tab === 'overview' ? campTop(p) : campRows;
+    const totalSpend = d3.sum(camps, (r) => r.spend) || 1;
+    const topRes = camps.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads)[0];
+    if (camp === 'All' && topRes) out.push(bullet(['Top campaign by ' + L.leads.toLowerCase() + ': ', { b: topRes.campaign }, ' with ', { b: fmt.int(topRes.leads) }, '.']));
+    const eff = camps.filter((r) => r.leads >= 3 && r.spend >= totalSpend * 0.05 && r !== topRes).sort((a, b) => a.cpl - b.cpl)[0];
+    if (camp === 'All' && eff) out.push(bullet(['Most cost-efficient campaign: ', { b: eff.campaign }, ' at ', { b: fmt.money2(eff.cpl) }, ' per ' + cfg.lw1 + '.']));
+    if (tab !== 'overview') {
+      const det = inRange(fromCh(cfg.ad), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp);
+      const items = tab === 'google'
+        ? groupSum(det, (r) => r.campaign + '|' + r.ad_group_name, (r) => ({ name: r.ad_group_name }))
+        : groupSum(det, (r) => r.adset_name + '|' + r.ad_name, (r) => ({ name: r.ad_name }));
+      const what = tab === 'google' ? 'ad group' : 'ad';
+      const best = items.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads)[0];
+      if (best) out.push(bullet(['Leading ' + what + ': ', { b: best.name }, ' with ', { b: fmt.int(best.leads) + ' ' + cfg.lw }, '.']));
+      const ctrBest = items.filter((r) => r.impressions >= 1000 && r !== best).sort((a, b) => b.ctr - a.ctr)[0];
+      if (ctrBest) out.push(bullet(['Most engaging ' + what + ': ', { b: ctrBest.name }, ' at a ', { b: fmt.pct(ctrBest.ctr) }, ' click-through rate.']));
+    }
+    const sp = groupSum(inRange(splitRows(tab), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp), (r) => r.ch + '|' + r.split, (r) => ({ split: r.split, ch: r.ch }));
+    const spT = d3.sum(sp, (r) => r.spend);
+    const spTop = sp.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads)[0];
+    if (spTop && spT) out.push(bullet([{ b: (platName[spTop.split] || spTop.split) }, ' delivered the most ' + cfg.lw + ' (', { b: fmt.int(spTop.leads) }, ') on ', { b: fmt.share(spTop.spend / spT) }, ' of spend.']));
+    const rg = regionRows(p).filter((r) => r.uae).sort((a, b) => b.clicks - a.clicks)[0];
+    if (rg && rg.clicks > 0) out.push(bullet([{ b: rg.label }, ' led regional engagement with ', { b: fmt.int(rg.clicks) + ' clicks' }, '.']));
+    if (!out.length) out.push(bullet(['No delivery in this period yet.']));
+    ul.replaceChildren(...out.slice(0, 6));
+  };
+
+  // ---------- Draw ----------
+  const setSrc = (id, ids) => { const el = document.getElementById(id); const v = uniq(ids).join(' '); if (v) el.setAttribute('data-source', v); else el.removeAttribute('data-source'); };
+  const draw = () => {
+    const p = dash.params();
+    const camp = campOf();
+    const cfg = CH[tab];
+    const L = cfg.lbl;
+    document.querySelectorAll('#presets [data-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === p.preset)));
+    document.querySelectorAll('#metric-chips [data-metric]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.metric === metric)));
+    showDates();
+
+    const withReach = tab !== 'google';
+    // sources: only what this tab shows, so other tabs' files are not loaded
+    setSrc('takeaway', cfg.daily);
+    setSrc('kpis', [...cfg.daily, withReach && 'm_reach']);
+    setSrc('also', cfg.daily);
+    setSrc('hl-list', [...cfg.daily, ...cfg.split, cfg.ad, 'm_regions']);
+    setSrc('trend-chart', cfg.daily);
+    setSrc('camp-wrap', [...cfg.daily, withReach && 'm_reach']);
+    setSrc('plat-list', cfg.split);
+    setSrc('dev-wrap', [cfg.device]);
+    setSrc('gen-wrap', [cfg.gender]);
+    setSrc('as-wrap', [cfg.adset, tab === 'meta' && 'm_reach']);
+    setSrc('ad-wrap', [cfg.ad, cfg.labels, tab === 'meta' && 'm_reach']);
+    setSrc('kw-wrap', [cfg.kw]);
+    document.querySelectorAll('[data-lbl]').forEach((el) => { el.textContent = L[el.dataset.lbl]; });
+    document.getElementById('defs').textContent = cfg.defs;
+    document.getElementById('fg-camp').hidden = tab === 'overview';
+    document.getElementById('also-link').hidden = tab !== 'meta';
+    document.getElementById('audience-grid').hidden = tab === 'overview';
+    document.getElementById('adsets').hidden = tab === 'overview';
+    document.getElementById('ads').hidden = tab === 'overview';
+    document.getElementById('keywords').hidden = tab !== 'google';
+    document.getElementById('actions').hidden = tab !== 'google';
+    document.getElementById('hl-title').textContent = { overview: 'What’s working across channels', meta: 'What’s working on Meta', google: 'What’s working on Google Ads' }[tab];
+    document.getElementById('camp-label').textContent = tab === 'overview' ? 'Channels' : 'Campaigns';
+    document.getElementById('camp-title').textContent = tab === 'overview' ? 'Performance by channel' : 'Performance by campaign';
+    document.getElementById('camp-note').textContent = tab === 'overview' ? 'Selected period. Click a column to sort; click a channel to open its detail.' : 'Selected period. Click a column to sort; click a campaign to filter every card.';
+    document.getElementById('as-title').textContent = (tab === 'google' ? 'Ad group performance' : 'Ad set performance') + (camp === 'All' ? '' : ' · ' + camp);
+    document.getElementById('ad-title').textContent = 'Ad performance' + (camp === 'All' ? '' : ' · ' + camp);
+    document.getElementById('ad-note').textContent = tab === 'google' ? 'Search ads (first two headlines) and Performance Max asset groups. Click a column to sort; search by name.' : 'Selected period. Click a column to sort; search by name.';
+    const sp = { overview: ['Mix', 'Spend by placement and campaign type', 'Meta platforms and Google Ads campaign types, as a share of total spend.'],
+      meta: ['Placements', 'Spend by platform', 'Share of spend in the selected period.'],
+      google: ['Campaign types', 'Spend by campaign type', 'Share of spend in the selected period.'] }[tab];
+    document.getElementById('split-label').textContent = sp[0];
+    document.getElementById('split-title').textContent = sp[1];
+    document.getElementById('split-note').textContent = sp[2];
+
+    const dst = statusOf(...cfg.daily);
+    const daily = dailyRows(tab);
+    const pick = (rows) => (camp === 'All' ? rows : rows.filter((r) => r.campaign === camp));
+    const curRows = inRange(daily, p.start || '', p.end || '');
+    const cur = sumRows(pick(curRows));
+    const reachTotal = !withReach ? null : camp === 'All' ? reachOf(p, 'account', () => true) : reachOf(p, 'campaign', (x) => x.campaign === camp);
+    cur.reach = reachTotal;
+    const campRows = tab === 'overview'
+      ? groupSum(curRows, (r) => r.channel, (r) => ({ campaign: r.channel }))
+      : groupSum(curRows, (r) => r.campaign, (r) => ({ campaign: r.campaign }));
+
+    const names = [...new Set(daily.map((r) => r.campaign))].sort();
+    if (camp !== 'All' && !names.includes(camp)) names.push(camp);
+    elCamp.replaceChildren(new Option('All campaigns', 'All'), ...names.map((n) => new Option(n, n)));
+    elCamp.value = camp;
+
+    const s = parseDay(p.start || ''), e = parseDay(p.end || '');
+    const cover = (rows) => { const ds = rows.map(day).sort(); return ds.length ? niceDay(parseDay(ds[0])) + ' to ' + niceDay(parseDay(ds[ds.length - 1])) : '—'; };
+    const fm = 'Meta Ads (Gentle Procedures Clinic) ' + cover(rowsOf('m_daily'));
+    const fg = 'Google Ads (Gentle Procedures Clinic UAE) ' + cover(rowsOf('g_daily'));
+    document.getElementById('foot-updated').textContent = (tab === 'meta' ? fm : tab === 'google' ? fg : fm + ' · ' + fg) + ' · live, updated hourly';
+    document.getElementById('foot-period').textContent = 'Prepared by NEXA · ' + (s && e ? niceDay(s) + ' – ' + niceDay(e) : '');
+
+    document.querySelectorAll('[data-v]').forEach((el) => {
+      settle(el, dst);
+      el.textContent = dst === 'ok' ? (byField[el.dataset.v] || fmt.int)(cur[el.dataset.v]) : '—';
+    });
+    const notes = {
+      reach: tab === 'google' ? 'Not reported by Google Ads' : reachTotal == null ? 'Available for preset ranges' : tab === 'overview' ? 'Meta, unique people' : 'Unique people',
+      leads: tab === 'overview' ? 'Meta WhatsApp & calls + all Google conversions' : tab === 'meta' ? 'WhatsApp chats + calls placed' : 'All conversion actions',
+    };
+    document.querySelectorAll('[data-n]').forEach((el) => { el.textContent = notes[el.dataset.n] || ''; });
+
+    const take = document.getElementById('takeaway');
+    if (dst === 'ok' && cur.spend > 0) {
+      take.textContent = (camp === 'All' ? (tab === 'overview' ? 'Gentle Procedures paid media' : 'All campaigns') : camp) + ' generated ' + fmt.int(cur.leads) + ' ' + cfg.lw + ' ' + cfg.chan + ' from ' + fmt.spend(cur.spend) + ' in spend' + (cur.cpl != null ? ', at ' + fmt.money2(cur.cpl) + ' per ' + cfg.lw1 : '') + '.';
+    } else take.textContent = dst === 'ok' ? 'No delivery in the selected period.' : '—';
+
+    drawBreakdown(cur, dst);
+    document.getElementById('lead-block').hidden = tab !== 'overview';
+    if (tab === 'overview') drawLeads(p, cur);
+    drawHighlights(p, camp, cur, campRows, reachTotal);
+    drawTrend(p, camp);
+    drawCampaigns(p, campRows, camp, withReach, dst);
+    drawPlatforms(p, camp);
+    drawRegions(p, camp);
+    if (tab !== 'overview') { drawAudience(p, camp); drawAdsets(p, camp); drawAds(p, camp); }
+    if (tab === 'google') { drawKeywords(p, camp); drawActions(p, camp, cur); }
+  };
+
+  const metricInfo = {
+    leads: { kind: 'bar', f: fmt.int, axis: (v) => compact.format(v) },
+    spend: { label: 'Amount spent', title: 'Amount spent per day', kind: 'bar', f: fmt.spend, axis: (v) => 'AED ' + compact.format(v) },
+    cpl: { kind: 'line', f: fmt.money2, axis: (v) => 'AED ' + compact.format(v) },
+    clicks: { label: 'Clicks', title: 'Clicks per day', kind: 'bar', f: fmt.int, axis: (v) => compact.format(v) },
+    ctr: { label: 'CTR', title: 'Click-through rate by day', kind: 'line', f: fmt.pct, axis: d3.format('.1%') },
+    impressions: { label: 'Impressions', title: 'Impressions per day', kind: 'bar', f: fmt.int, axis: (v) => compact.format(v) },
+  };
+
+  const drawTrend = (p, camp) => {
+    const box = document.getElementById('trend-chart');
+    const sst = statusOf(...CH[tab].daily);
+    const L = CH[tab].lbl;
+    const info = { ...metricInfo[metric] };
+    if (metric === 'leads') { info.label = L.leads; info.title = L.leads + ' per day'; }
+    if (metric === 'cpl') { info.label = L.cpl; info.title = L.cpl + ' by day'; }
+    document.getElementById('trend-title').textContent = info.title;
+    document.getElementById('trend-note').textContent = (camp === 'All' ? (tab === 'overview' ? 'Meta and Google Ads' : 'All campaigns') : camp) + ' · ' + (info.kind === 'bar' ? 'daily totals' : 'daily ratio; days without data are left blank');
+    settle(box, sst);
+    if (sst === 'error') { failLine(box); return; }
+    if (sst !== 'ok') { box.replaceChildren(); return; }
+    const s = parseDay(p.start || ''), e = parseDay(p.end || '');
+    if (!s || !e) { box.replaceChildren(); return; }
+    const days = d3.timeDay.range(s, addDays(e, 1)).map(isoDay);
+    const dRows = inRange(dailyRows(tab), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp);
+    const m = new Map(groupSum(dRows, day, (r) => ({ date: day(r) })).map((r) => [r.date, r]));
+    const pts = days.map((d) => ({ date: d, dt: parseDay(d), row: m.get(d) || null, v: m.has(d) ? m.get(d)[metric] : (info.kind === 'bar' ? 0 : null) }));
+
+    const W = Math.max(280, box.clientWidth || 600), H = 260;
+    const svg = d3.create('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    const tip = document.createElement('div');
+    tip.className = 'nx-tip';
+    box.replaceChildren(svg.node(), tip); // attached first, so label widths can be measured
+    const maxV = d3.max(pts, (d) => d.v) || 1;
+    const y = d3.scaleLinear([0, maxV], [H - 28, 12]).nice();
+    const ticks = y.ticks(4);
+    const yax = svg.append('g').attr('class', 'nx-axis');
+    const labels = ticks.map((t) => yax.append('text').attr('dy', '0.32em').attr('text-anchor', 'end').text(info.axis(t)));
+    const wMax = d3.max(labels, (l) => { const n = l.node(); const w = n.getComputedTextLength ? n.getComputedTextLength() : 0; return w || String(l.text()).length * 6.5; }) || 30;
+    const ml = Math.ceil(wMax) + 12, mr = 8;
+    labels.forEach((l, i) => l.attr('x', ml - 8).attr('y', y(ticks[i])));
+    const x = d3.scaleBand(days, [ml, W - mr]).paddingInner(days.length > 60 ? 0.15 : 0.3).paddingOuter(0.1);
+    const grid = svg.insert('g', ':first-child');
+    ticks.forEach((t) => grid.append('line').attr('x1', ml).attr('x2', W - mr).attr('y1', y(t)).attr('y2', y(t)).attr('stroke', 'var(--cds-chart-grid)').attr('stroke-width', 1));
+    const step = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - ml) / 70))));
+    const xax = svg.append('g').attr('class', 'nx-axis');
+    days.forEach((d, i) => { if (i % step === 0) xax.append('text').attr('x', x(d) + x.bandwidth() / 2).attr('y', H - 8).attr('text-anchor', 'middle').text(shortDay(parseDay(d))); });
+    svg.append('line').attr('x1', ml).attr('x2', W - mr).attr('y1', y(0)).attr('y2', y(0)).attr('stroke', 'var(--cds-chart-axis)');
+    const bw = Math.min(32, x.bandwidth());
+    const marks = svg.append('g');
+    let hover;
+    if (info.kind === 'bar') {
+      marks.selectAll('rect').data(pts).join('rect')
+        .attr('x', (d) => x(d.date) + (x.bandwidth() - bw) / 2).attr('width', bw)
+        .attr('y', (d) => y(d.v || 0)).attr('height', (d) => Math.max(0, y(0) - y(d.v || 0)))
+        .attr('rx', Math.min(4, bw / 2)).attr('fill', '#9354FF').attr('opacity', 0.85);
+      hover = (i) => marks.selectAll('rect').attr('opacity', (d, j) => (i == null ? 0.85 : j === i ? 1 : 0.45));
+    } else {
+      const line = d3.line().defined((d) => d.v != null).x((d) => x(d.date) + x.bandwidth() / 2).y((d) => y(d.v));
+      marks.append('path').datum(pts).attr('d', line).attr('fill', 'none').attr('stroke', '#9354FF').attr('stroke-width', 2).attr('stroke-linecap', 'round').attr('stroke-linejoin', 'round');
+      marks.selectAll('circle').data(pts.filter((d) => d.v != null)).join('circle')
+        .attr('cx', (d) => x(d.date) + x.bandwidth() / 2).attr('cy', (d) => y(d.v)).attr('r', days.length > 45 ? 0 : 2.5).attr('fill', '#9354FF');
+      const dot = svg.append('circle').attr('r', 4.5).attr('fill', '#9354FF').attr('stroke', 'var(--color-panel)').attr('stroke-width', 2).style('display', 'none');
+      hover = (i) => { const d = i == null ? null : pts[i]; if (!d || d.v == null) { dot.style('display', 'none'); return; } dot.style('display', null).attr('cx', x(d.date) + x.bandwidth() / 2).attr('cy', y(d.v)); };
+    }
+    svg.append('rect').attr('x', ml).attr('y', 0).attr('width', W - ml - mr).attr('height', H - 20).attr('fill', 'transparent')
+      .on('mousemove', (ev) => {
+        const [mx] = d3.pointer(ev);
+        const i = Math.max(0, Math.min(days.length - 1, Math.floor((mx - ml - x.step() * x.paddingOuter()) / x.step())));
+        const d = pts[i]; hover(i);
+        const r = d.row;
+        tip.replaceChildren();
+        const line = (t, b) => { const l = document.createElement('div'); if (b != null) { const bb = document.createElement('b'); bb.textContent = b; l.append(t + ' ', bb); } else { l.className = 'd'; l.textContent = t; } tip.appendChild(l); };
+        line(niceDay(d.dt));
+        line(info.label, info.f(d.v));
+        if (r && metric !== 'spend') line('Amount spent', fmt.spend(r.spend));
+        if (r && metric !== 'leads') line(L.leads, fmt.int(r.leads));
+        tip.style.opacity = 1;
+        const px = (x(d.date) + x.bandwidth() / 2) / W * box.clientWidth;
+        const tw = tip.offsetWidth;
+        tip.style.left = Math.max(0, Math.min(box.clientWidth - tw, px - tw / 2)) + 'px';
+        tip.style.top = '0px';
+      })
+      .on('mouseleave', () => { hover(null); tip.style.opacity = 0; });
+  };
+
+  const drawCampaigns = (p, campRows, camp, withReach, st) => {
+    const L = CH[tab].lbl;
+    campRows.forEach((r) => { r.reach = !withReach ? null : tab === 'overview' ? (r.campaign === 'Meta Ads' ? reachOf(p, 'account', () => true) : null) : reachOf(p, 'campaign', (x) => x.campaign === r.campaign); });
+    const rows = campRows.filter((r) => r.spend > 0 || r.impressions > 0);
+    const max = d3.max(rows, (r) => r.spend) || 1;
+    const spendCell = (r) => { const wrap = document.createElement('span'); wrap.className = 'nx-cellbar'; const bar = document.createElement('i'); bar.style.width = Math.max(2, (r.spend / max) * 48) + 'px'; const t = document.createElement('span'); t.textContent = fmt.spend(r.spend); wrap.append(bar, t); return wrap; };
+    const cols = [{ k: 'campaign', label: tab === 'overview' ? 'Channel' : 'Campaign', text: true, cell: (r) => r.campaign }, ...metricCols(withReach, L)];
+    cols[1] = { ...cols[1], cell: spendCell };
+    renderTable('camp-table', cols, rows, st, { key: 'campaign', selected: camp });
+    if (st !== 'ok') { setInsight('camp-insight', null); return; }
+    if (tab === 'overview') setInsight('camp-insight', insightParts(rows, (r) => r.campaign, 'the channel mix'));
+    else {
+      const parts = insightParts(rows, (r) => r.campaign, 'the campaigns');
+      const ctr = rows.filter((r) => r.impressions >= 1000).sort((a, b) => b.ctr - a.ctr)[0];
+      if (parts && ctr) parts.push(' ', { b: ctr.campaign }, ' also earned the strongest click-through rate at ', { b: fmt.pct(ctr.ctr) }, '.');
+      setInsight('camp-insight', parts);
+    }
+  };
+
+  const drawPlatforms = (p, camp) => {
+    const box = document.getElementById('plat-list');
+    const pst = statusOf(...CH[tab].split);
+    settle(box, pst);
+    if (pst === 'error') { failLine(box); return; }
+    if (pst !== 'ok') { box.replaceChildren(); return; }
+    const src = inRange(splitRows(tab), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp);
+    const rows = groupSum(src, (r) => r.ch + '|' + r.split, (r) => ({ platform: r.split, ch: r.ch })).sort((a, b) => b.spend - a.spend);
+    const tot = d3.sum(rows, (r) => r.spend);
+    const Ls = CH[tab].lbl;
+    if (!rows.length) { const d = document.createElement('div'); d.className = 'nx-empty'; d.textContent = 'No delivery in this period.'; box.replaceChildren(d); return; }
+    box.replaceChildren(...rows.map((r) => {
+      const share = tot ? r.spend / tot : 0;
+      const row = document.createElement('div'); row.className = 'nx-plat-row';
+      const n = document.createElement('div'); n.className = 'nx-plat-name'; n.textContent = (tab === 'overview' ? r.ch + ' · ' : '') + (platName[r.platform] || r.platform) + ' · ' + fmt.share(share);
+      const meta = document.createElement('div'); meta.className = 'nx-plat-meta';
+      meta.textContent = fmt.spend(r.spend) + ' · ' + fmt.int(r.clicks) + ' clicks · ' + fmt.int(r.leads) + ' ' + Ls.leadsShort.toLowerCase();
+      const track = document.createElement('div'); track.className = 'nx-plat-track';
+      const bar = document.createElement('div'); bar.className = 'nx-plat-bar';
+      bar.style.width = (share * 100).toFixed(1) + '%';
+      bar.style.background = platColor[r.platform] || '#9E9E9E';
+      track.appendChild(bar);
+      row.append(n, meta, track);
+      return row;
+    }));
+  };
+
+  const drawRegions = (p, camp) => {
+    const L = CH[tab].lbl;
+    const st = statusOf('m_regions');
+    document.getElementById('reg-note').textContent = 'UAE emirates and other countries' + (tab === 'meta' ? '. Meta does not report WhatsApp chats or calls by region, so this shows spend and clicks' : tab === 'overview' ? '. Results here are Google Ads conversions only; Meta does not report WhatsApp chats or calls by region' : '') + '. Click a column to sort. Selected period' + (camp === 'All' ? '.' : ', all campaigns.');
+    const rows = regionRows(p).filter((r) => r.spend > 0 || r.clicks > 0 || r.leads > 0);
+    const mcols = metricCols(false, L, true).filter((c) => tab !== 'meta' || !['leads', 'cpl'].includes(c.k));
+    const cols = [{ k: 'label', label: 'Region', text: true, cell: (r) => r.label }, ...mcols];
+    renderTable('reg-table', cols, rows, st);
+    setInsight('reg-insight', st === 'ok' ? insightParts(rows, (r) => r.label, 'the regions') : null);
+  };
+
+  const drawAudience = (p, camp) => {
+    const cfg = CH[tab], L = cfg.lbl;
+    const shareCol = (rows) => { const t = d3.sum(rows, (r) => r.spend) || 1; rows.forEach((r) => { r.share = r.spend / t; }); };
+    // devices
+    const dst = statusOf(cfg.device);
+    const dRows = groupSum(inRange(fromCh(cfg.device), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp), (r) => r.impression_device || r.device, (r) => ({ name: devName[r.impression_device || r.device] || (r.impression_device || r.device) }));
+    shareCol(dRows);
+    const shareC = { k: 'share', label: 'Share of spend', cell: (r) => fmt.share(r.share) };
+    const mc = metricCols(false, L);
+    renderTable('dev-table', [{ k: 'name', label: 'Device', text: true, cell: (r) => r.name }, mc[0], shareC, ...mc.slice(1)], dRows.filter((r) => r.spend > 0 || r.impressions > 0), dst);
+    document.getElementById('dev-note').textContent = (tab === 'meta' ? 'The device each ad was shown on.' : 'Device type, all campaign types.') + ' Click a column to sort.';
+    setInsight('dev-insight', dst === 'ok' ? insightParts(dRows, (r) => r.name, 'devices') : null);
+    // genders
+    const gst = statusOf(cfg.gender);
+    const gRows = groupSum(inRange(fromCh(cfg.gender), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp), (r) => r.gender || r.gender_type, (r) => ({ name: genName[r.gender || r.gender_type] || (r.gender || r.gender_type) }));
+    shareCol(gRows);
+    renderTable('gen-table', [{ k: 'name', label: 'Gender', text: true, cell: (r) => r.name }, mc[0], shareC, ...mc.slice(1)], gRows.filter((r) => r.spend > 0 || r.impressions > 0), gst,
+      { empty: tab === 'google' ? 'No Search campaign delivery in this period (Performance Max does not report gender).' : 'No delivery in this period.' });
+    document.getElementById('gen-note').textContent = (tab === 'google' ? 'Search campaigns only; Performance Max does not report gender.' : 'People Meta reached, by gender.') + ' Click a column to sort.';
+    setInsight('gen-insight', gst === 'ok' ? insightParts(gRows, (r) => r.name, 'by gender') : null);
+  };
+
+  // Ad group names repeat across campaigns ("Generic"), so add the campaign where a name is not unique
+  const groupLabel = (rows) => {
+    const camps = new Map();
+    rows.forEach((r) => { const s = camps.get(r.adset_name) || new Set(); s.add(r.campaign); camps.set(r.adset_name, s); });
+    return (r) => (camps.get(r.adset_name) && camps.get(r.adset_name).size > 1 ? r.adset_name + ' · ' + shortCamp(r.campaign) : r.adset_name);
+  };
+  const searchFilter = (rows, el, keys) => { const q = el.value.trim().toLowerCase(); return q ? rows.filter((r) => keys.some((k) => String(r[k] || '').toLowerCase().includes(q))) : rows; };
+
+  const drawAdsets = (p, camp) => {
+    const cfg = CH[tab], L = cfg.lbl, g = tab === 'google';
+    const st = statusOf(cfg.adset, ...(g ? [] : ['m_reach']));
+    const src = inRange(rowsOf(cfg.adset).map((r) => (g ? { ...gConv(r), adset_name: r.ad_group_name } : r)), p.start, p.end);
+    let rows = groupSum(src, (r) => r.campaign + '|' + r.adset_name, (r) => ({ campaign: r.campaign, adset_name: r.adset_name, kind: r.kind }));
+    const lab = groupLabel(rows);
+    rows.forEach((r) => { r.name = lab(r) + (r.kind === 'Asset group' ? ' (asset group)' : ''); r.reach = g ? null : reachOf(p, 'adset', (x) => x.adset_name === r.adset_name); });
+    rows = rows.filter((r) => (camp === 'All' || r.campaign === camp) && (r.spend > 0 || r.impressions > 0));
+    rows = searchFilter(rows, searches.as, ['name', 'campaign']);
+    const cols = [{ k: 'name', label: g ? 'Ad group' : 'Ad set', text: true, cell: (r) => r.name }, { k: 'campaign', label: 'Campaign', text: true, cls: 'sec', cell: (r) => r.campaign }, ...metricCols(!g, L)];
+    renderTable('as-table', cols, rows, st);
+    setInsight('as-insight', st === 'ok' ? insightParts(rows, (r) => r.name, g ? 'the ad groups' : 'the ad sets') : null);
+  };
+
+  const drawAds = (p, camp) => {
+    const cfg = CH[tab], L = cfg.lbl, g = tab === 'google';
+    const st = statusOf(cfg.ad, ...(g ? [cfg.labels] : ['m_reach']));
+    let rows;
+    if (g) {
+      const labels = new Map(rowsOf(cfg.labels).map((r) => [String(r.ad_id), r.ad_name]));
+      const src = inRange(rowsOf(cfg.ad).map((r) => ({ ...gConv(r), adset_name: r.ad_group_name })), p.start, p.end);
+      rows = groupSum(src, (r) => String(r.ad_id), (r) => ({ campaign: r.campaign, adset_name: r.adset_name, name: labels.get(String(r.ad_id)) || ('Ad ' + r.ad_id) }));
+      const lab = groupLabel(rows);
+      rows.forEach((r) => { r.parent = lab(r); r.reach = null; });
+    } else {
+      const src = inRange(rowsOf(cfg.ad), p.start, p.end);
+      rows = groupSum(src, (r) => r.campaign + '|' + r.adset_name + '|' + r.ad_name, (r) => ({ campaign: r.campaign, adset_name: r.adset_name, name: r.ad_name, parent: r.adset_name }));
+      rows.forEach((r) => { r.reach = reachOf(p, 'ad', (x) => x.adset_name === r.adset_name && x.ad_name === r.name); });
+    }
+    rows = rows.filter((r) => (camp === 'All' || r.campaign === camp) && (r.spend > 0 || r.impressions > 0));
+    rows = searchFilter(rows, searches.ad, ['name', 'parent', 'campaign']);
+    const cols = [{ k: 'name', label: g ? 'Ad / asset group' : 'Ad', text: true, cell: (r) => r.name },
+      { k: 'parent', label: g ? 'Ad group' : 'Ad set', text: true, cls: 'sec', cell: (r) => r.parent },
+      ...(g ? [{ k: 'campaign', label: 'Campaign', text: true, cls: 'sec', cell: (r) => r.campaign }] : []),
+      ...metricCols(!g, L)];
+    renderTable('ad-table', cols, rows, st);
+    setInsight('ad-insight', st === 'ok' ? insightParts(rows, (r) => r.name, 'the ads') : null);
+  };
+
+  const CATN = { form: 'Form submission', wa: 'WhatsApp click', call: 'Phone click', gmap: 'Map click', amap: 'Map click', waze: 'Map click', email: 'Email click', other: 'Other' };
+  const drawActions = (p, camp, cur) => {
+    const st = statusOf('g_actions_daily');
+    const src = inRange(rowsOf('g_actions_daily'), p.start, p.end).filter((r) => camp === 'All' || r.campaign === camp);
+    const m = new Map();
+    src.forEach((r) => { const o = m.get(r.action) || { action: r.action, full: r.action_full, cat: CATN[r.cat] || r.cat, n: 0 }; o.n += num(r.conversions); m.set(r.action, o); });
+    const tot = d3.sum([...m.values()], (r) => r.n) || 0;
+    const rows = [...m.values()].map((r) => ({ ...r, share: tot ? r.n / tot : null, cpa: r.n && cur.spend ? cur.spend / r.n : null }));
+    const st0 = sortOf('act-table'); if (st0.k === 'spend') st0.k = 'n';
+    renderTable('act-table', [
+      { k: 'action', label: 'Conversion action', text: true, cell: (r) => r.action },
+      { k: 'cat', label: 'Type', text: true, cls: 'sec', cell: (r) => r.cat },
+      { k: 'n', label: 'All conversions', cell: (r) => fmt.int(r.n) },
+      { k: 'share', label: 'Share', cell: (r) => fmt.share(r.share) },
+      { k: 'cpa', label: 'Spend per conversion', cell: (r) => fmt.money2(r.cpa) },
+    ], rows, st, { empty: 'No conversions in this period.' });
+    const top = rows.slice().sort((a, b) => b.n - a.n)[0];
+    setInsight('act-insight', st === 'ok' && top ? [{ b: top.action }, ' was the largest action with ', { b: fmt.int(top.n) }, ' (' + fmt.share(top.share) + ' of all conversions).'] : null);
+  };
+
+  const drawKeywords = (p, camp) => {
+    const cfg = CH[tab], L = cfg.lbl;
+    const st = statusOf(cfg.kw);
+    const src = inRange(rowsOf(cfg.kw).map((r) => ({ ...gConv(r), adset_name: r.ad_group_name })), p.start, p.end);
+    let rows = groupSum(src, (r) => r.campaign + '|' + r.adset_name + '|' + r.keyword_text + '|' + r.keyword_match_type, (r) => ({ campaign: r.campaign, adset_name: r.adset_name, keyword: r.keyword_text, match: r.keyword_match_type }));
+    const lab = groupLabel(rows);
+    rows.forEach((r) => { r.parent = lab(r); });
+    rows = rows.filter((r) => (camp === 'All' || r.campaign === camp) && (r.spend > 0 || r.clicks > 0));
+    rows = searchFilter(rows, searches.kw, ['keyword', 'parent', 'campaign']);
+    const kwCell = (r) => { const f = document.createDocumentFragment(); f.append(r.keyword); const s = document.createElement('span'); s.className = 'kw-mt'; s.textContent = String(r.match || '').toLowerCase().replace('_', ' ') + ' match'; f.append(s); const w = document.createElement('span'); w.append(f); return w; };
+    const cols = [{ k: 'keyword', label: 'Keyword', text: true, cell: kwCell },
+      { k: 'parent', label: 'Ad group', text: true, cls: 'sec', cell: (r) => r.parent },
+      { k: 'campaign', label: 'Campaign', text: true, cls: 'sec', cell: (r) => r.campaign },
+      ...metricCols(false, L)];
+    renderTable('kw-table', cols, rows, st, { limit: 300, empty: 'No keyword clicks in this period.' });
+    setInsight('kw-insight', st === 'ok' ? insightParts(rows, (r) => '“' + r.keyword + '”', 'the keywords') : null);
+  };
+
+  // ---------- Results by type (breakdown cards) ----------
+  const kpiCard = (label, val, note, cls) => {
+    const d = document.createElement('div'); d.className = 'nx-kpi' + (cls ? ' ' + cls : '');
+    const l = document.createElement('span'); l.className = 'nx-label'; l.textContent = label;
+    const v = document.createElement('span'); v.className = 'nx-kpi-val'; v.textContent = val;
+    const n = document.createElement('span'); n.className = 'nx-kpi-note'; n.textContent = note || '';
+    d.append(l, v, n); return d;
+  };
+  const drawBreakdown = (cur, st) => {
+    const box = document.getElementById('bd-kpis');
+    const cfg = CH[tab];
+    if (st === 'error') { failLine(box); return; }
+    if (st !== 'ok') { box.replaceChildren(...cfg.bd.map(([, lab]) => kpiCard(lab, '—', ''))); return; }
+    box.replaceChildren(...cfg.bd.map(([k, lab]) => kpiCard(lab, fmt.int(cur[k]), (cfg.bdNote[k] || '') + (tab !== 'overview' && cur[k] ? ' · ' + fmt.money2(cur.spend / cur[k]) + ' each' : ''))));
+  };
+
+  // ---------- Lead sheet (overview) ----------
+  const LSTAT = ['Qualified', 'Disqualified', 'In process', 'Not reviewed'];
+  const LCOL = { Qualified: '#1F7A4D', Disqualified: '#B3261E', 'In process': '#9354FF', 'Not reviewed': '#C9C9C9' };
+  const OUTC = ['Booked', 'Declined', 'Call back later', 'Awaiting reply', 'Closed', 'Open'];
+  const OCOL = { Booked: '#1F7A4D', Declined: '#B3261E', 'Call back later': '#AE7FFF', 'Awaiting reply': '#9354FF', Closed: '#9E9E9E', Open: '#C9C9C9' };
+  const leadAgg = (rows, keyFn, base) => {
+    const m = new Map();
+    rows.forEach((r) => {
+      const k = keyFn(r);
+      const o = m.get(k) || { ...base(r), leads: 0, Qualified: 0, Disqualified: 0, 'In process': 0, 'Not reviewed': 0, booked: 0 };
+      const n = num(r.leads); o.leads += n; o[r.status] = (o[r.status] || 0) + n; if (r.outcome === 'Booked') o.booked += n; m.set(k, o);
+    });
+    return [...m.values()].map((o) => ({ ...o, qrate: (o.leads - o['Not reviewed']) ? o.Qualified / (o.leads - o['Not reviewed']) : null, brate: o.leads ? o.booked / o.leads : null }));
+  };
+  const statCols = () => [
+    { k: 'leads', label: 'Leads', cell: (r) => fmt.int(r.leads), cls: 'grp' },
+    { k: 'Qualified', label: 'Qualified', cell: (r) => fmt.int(r.Qualified), cls: 'q' },
+    { k: 'Disqualified', label: 'Disqualified', cell: (r) => fmt.int(r.Disqualified), cls: 'dq' },
+    { k: 'In process', label: 'In process', cell: (r) => fmt.int(r['In process']) },
+    { k: 'booked', label: 'Booked', cell: (r) => fmt.int(r.booked) },
+    { k: 'qrate', label: 'Qualified rate', cell: (r) => fmt.share(r.qrate) },
+  ];
+  const leadSort = (id) => { const st = sortOf(id); if (st.k === 'spend') st.k = 'leads'; };
+
+  const drawLeads = (p, cur) => {
+    const lst = statusOf('leads');
+    const all = inRange(rowsOf('leads'), p.start, p.end);
+    const T = leadAgg(all, () => 'all', () => ({}))[0] || { leads: 0, Qualified: 0, Disqualified: 0, 'In process': 0, 'Not reviewed': 0, booked: 0, qrate: null };
+    // KPIs
+    const kbox = document.getElementById('lead-kpis');
+    if (lst === 'error') { failLine(kbox); } else {
+      const ok = lst === 'ok';
+      const v = (x, f) => (ok ? f(x) : '—');
+      kbox.replaceChildren(
+        kpiCard('Leads logged', v(T.leads, fmt.int), 'WhatsApp, calls & forms', 'is-key'),
+        kpiCard('Qualified', v(T.Qualified, fmt.int), ok && T.leads ? fmt.share(T.Qualified / T.leads) + ' of leads' : '', 'is-good'),
+        kpiCard('Disqualified', v(T.Disqualified, fmt.int), ok && T.leads ? fmt.share(T.Disqualified / T.leads) + ' of leads' : '', 'is-bad'),
+        kpiCard('In process', v(T['In process'], fmt.int), 'Still being followed up'),
+        kpiCard('Booked', v(T.booked, fmt.int), ok && T.Qualified ? fmt.share(T.booked / T.Qualified) + ' of qualified' : ''),
+        kpiCard('Qualified rate', v(T.qrate, fmt.share), 'Of leads with a status'),
+        kpiCard('Cost per qualified lead', ok && T.Qualified && cur.spend ? fmt.money2(cur.spend / T.Qualified) : '—', 'Total ad spend ÷ qualified'),
+      );
+    }
+    // Destination table: ad-platform results next to the clinic's leads
+    const D = [['WhatsApp', 'wa'], ['Phone call', 'call'], ['Website form', 'form']];
+    const m = sumRows(inRange(metaDaily(), p.start, p.end)), g = sumRows(inRange(googleDaily(), p.start, p.end));
+    const byCh = new Map(leadAgg(all, (r) => r.channel, (r) => ({ name: r.channel })).map((r) => [r.name, r]));
+    const empty = (name) => ({ name, leads: 0, Qualified: 0, Disqualified: 0, 'In process': 0, 'Not reviewed': 0, booked: 0, qrate: null });
+    const dRows = D.map(([name, k]) => ({ ...(byCh.get(name) || empty(name)), mrep: k === 'form' ? null : m[k], grep: g[k], rep: (k === 'form' ? 0 : m[k]) + g[k] }));
+    const adSt = statusOf('m_daily', 'g_daily');
+    const dst = lst === 'error' || adSt === 'error' ? 'error' : lst === 'ok' && adSt === 'ok' ? 'ok' : 'loading';
+    leadSort('dest-table');
+    renderTable('dest-table', [
+      { k: 'name', label: 'Destination', text: true, cell: (r) => r.name },
+      { k: 'mrep', label: 'Meta reported', cell: (r) => (r.mrep == null ? '—' : fmt.int(r.mrep)) },
+      { k: 'grep', label: 'Google reported', cell: (r) => fmt.int(r.grep) },
+      ...statCols(),
+      { k: 'brate', label: 'Booking rate', cell: (r) => fmt.share(r.brate) },
+    ], dRows, dst);
+    if (dst === 'ok') {
+      const best = dRows.filter((r) => r.Qualified > 0).sort((a, b) => b.Qualified - a.Qualified)[0];
+      const rate = dRows.filter((r) => r.leads >= 5 && r.qrate != null).sort((a, b) => b.qrate - a.qrate)[0];
+      const parts = [];
+      if (best) parts.push({ b: best.name }, ' brought the most qualified leads (', { b: fmt.int(best.Qualified) }, ')');
+      if (rate && rate !== best) parts.push('; ', { b: rate.name }, ' had the highest qualified rate at ', { b: fmt.share(rate.qrate) });
+      else if (best && best.qrate != null) parts.push(' at a ', { b: fmt.share(best.qrate) }, ' qualified rate');
+      if (parts.length) parts.push('.');
+      setInsight('dest-insight', parts.length ? parts : null);
+      const parts2 = [];
+      if (T.leads) parts2.push({ b: fmt.int(T.Qualified) + ' of ' + fmt.int(T.leads) }, ' leads were qualified and ', { b: fmt.int(T.booked) + ' booked' }, ' in this period');
+      if (T.Qualified && cur.spend) parts2.push(', at ', { b: fmt.money2(cur.spend / T.Qualified) }, ' of ad spend per qualified lead');
+      if (parts2.length) parts2.push('.');
+      setInsight('lead-insight', parts2.length ? parts2 : null);
+    } else { setInsight('dest-insight', null); setInsight('lead-insight', null); }
+
+    // Platforms (lead source)
+    const sRows = leadAgg(all, (r) => (r.channel === 'Website form' ? r.source : r.channel + ' (source not captured)'), (r) => ({ name: r.channel === 'Website form' ? r.source : r.channel + ' (source not captured)' }));
+    leadSort('lsrc-table');
+    renderTable('lsrc-table', [{ k: 'name', label: 'Platform / source', text: true, cell: (r) => r.name }, ...statCols()], sRows, lst, { empty: 'No leads in this period.' });
+    if (lst === 'ok') {
+      const gA = sRows.find((r) => r.name === 'Google Ads');
+      setInsight('lsrc-insight', gA && gA.leads ? [{ b: 'Google Ads' }, ' accounts for ', { b: fmt.int(gA.leads) + ' tracked form leads' }, ', with ', { b: fmt.int(gA.Qualified) + ' qualified' }, ' and ', { b: fmt.int(gA.booked) + ' booked' }, '.'] : null);
+    } else setInsight('lsrc-insight', null);
+
+    // Outcomes
+    const obox = document.getElementById('lout-list');
+    if (lst === 'error') failLine(obox);
+    else if (lst === 'ok') {
+      const oc = d3.rollup(all, (v) => d3.sum(v, (r) => num(r.leads)), (r) => r.outcome);
+      const tot = d3.sum([...oc.values()]) || 0;
+      const rows = OUTC.filter((o) => oc.get(o)).map((o) => ({ name: o, n: oc.get(o) }));
+      if (!rows.length) { const d = document.createElement('div'); d.className = 'nx-empty'; d.textContent = 'No leads in this period.'; obox.replaceChildren(d); }
+      else obox.replaceChildren(...rows.map((r) => {
+        const row = document.createElement('div'); row.className = 'nx-plat-row';
+        const n = document.createElement('div'); n.className = 'nx-plat-name'; n.textContent = r.name;
+        const mm = document.createElement('div'); mm.className = 'nx-plat-meta'; mm.textContent = fmt.int(r.n) + ' · ' + fmt.share(r.n / tot);
+        const track = document.createElement('div'); track.className = 'nx-plat-track';
+        const bar = document.createElement('div'); bar.className = 'nx-plat-bar'; bar.style.width = (r.n / tot * 100).toFixed(1) + '%'; bar.style.background = OCOL[r.name];
+        track.appendChild(bar); row.append(n, mm, track); return row;
+      }));
+    } else obox.replaceChildren();
+
+    // Campaigns (forms) and markets
+    const cRows = leadAgg(all.filter((r) => r.channel === 'Website form'), (r) => r.campaign, (r) => ({ name: r.campaign, source: r.source }));
+    leadSort('lcamp-table');
+    renderTable('lcamp-table', [{ k: 'name', label: 'Campaign tag', text: true, cell: (r) => r.name }, { k: 'source', label: 'Platform', text: true, cls: 'sec', cell: (r) => r.source }, ...statCols()], cRows, lst, { empty: 'No website-form leads in this period.' });
+    const mRows = leadAgg(all, (r) => r.market + '|' + r.channel, (r) => ({ name: r.market, channel: r.channel }));
+    leadSort('lmkt-table');
+    renderTable('lmkt-table', [{ k: 'name', label: 'Market', text: true, cell: (r) => r.name }, { k: 'channel', label: 'Destination', text: true, cls: 'sec', cell: (r) => r.channel }, ...statCols()], mRows, lst, { empty: 'No leads in this period.' });
+    if (lst === 'ok') {
+      const intl = leadAgg(all.filter((r) => r.market === 'International'), () => 'i', () => ({}))[0];
+      const uae = leadAgg(all.filter((r) => r.market === 'UAE'), () => 'u', () => ({}))[0];
+      setInsight('lmkt-insight', uae && uae.qrate != null ? ['UAE numbers qualify at ', { b: fmt.share(uae.qrate) }, ...(intl && intl.qrate != null ? [' versus ', { b: fmt.share(intl.qrate) }, ' for international numbers (', fmt.int(intl.leads), ' leads)'] : []), '.'] : null);
+    } else setInsight('lmkt-insight', null);
+
+    drawLeadTrend(p, all, lst);
+  };
+
+  const drawLeadTrend = (p, all, st) => {
+    const box = document.getElementById('ltrend-chart');
+    document.getElementById('ltrend-legend').replaceChildren(...LSTAT.map((k) => { const s = document.createElement('span'); const i = document.createElement('i'); i.style.background = LCOL[k]; s.append(i, k); return s; }));
+    if (st === 'error') { failLine(box); return; }
+    if (st !== 'ok') { box.replaceChildren(); return; }
+    const s = parseDay(p.start || ''), e = parseDay(p.end || '');
+    if (!s || !e) { box.replaceChildren(); return; }
+    const weeks = d3.timeMonday.range(d3.timeMonday.floor(s), addDays(e, 1));
+    const wk = (r) => isoDay(d3.timeMonday.floor(parseDay(day(r))));
+    const roll = d3.rollup(all, (v) => d3.sum(v, (r) => num(r.leads)), wk, (r) => r.status);
+    const data = weeks.map((w) => { const k = isoDay(w); const m = roll.get(k) || new Map(); const o = { week: k, dt: w }; LSTAT.forEach((st2) => { o[st2] = m.get(st2) || 0; }); o.total = d3.sum(LSTAT, (x) => o[x]); return o; });
+    const W = Math.max(280, box.clientWidth || 600), H = 260, ml = 36, mr = 8;
+    const svg = d3.create('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    const tip = document.createElement('div'); tip.className = 'nx-tip';
+    box.replaceChildren(svg.node(), tip);
+    const x = d3.scaleBand(data.map((d) => d.week), [ml, W - mr]).paddingInner(0.3).paddingOuter(0.1);
+    const y = d3.scaleLinear([0, d3.max(data, (d) => d.total) || 1], [H - 28, 12]).nice();
+    y.ticks(4).forEach((t) => { svg.append('line').attr('x1', ml).attr('x2', W - mr).attr('y1', y(t)).attr('y2', y(t)).attr('stroke', 'var(--cds-chart-grid)'); svg.append('text').attr('class', 'nx-axis').attr('x', ml - 8).attr('y', y(t)).attr('dy', '0.32em').attr('text-anchor', 'end').attr('fill', 'var(--color-fg-muted)').attr('font-size', 11).text(f0(t)); });
+    const step = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor((W - ml) / 70))));
+    data.forEach((d, i) => { if (i % step === 0) svg.append('text').attr('x', x(d.week) + x.bandwidth() / 2).attr('y', H - 8).attr('text-anchor', 'middle').attr('fill', 'var(--color-fg-muted)').attr('font-size', 11).text(shortDay(d.dt)); });
+    const bw = Math.min(40, x.bandwidth());
+    const g = svg.append('g');
+    data.forEach((d) => {
+      let acc = 0;
+      LSTAT.forEach((k) => { if (!d[k]) return; g.append('rect').attr('x', x(d.week) + (x.bandwidth() - bw) / 2).attr('width', bw).attr('y', y(acc + d[k])).attr('height', Math.max(0, y(acc) - y(acc + d[k])) - 1).attr('fill', LCOL[k]).attr('data-w', d.week); acc += d[k]; });
+    });
+    svg.append('line').attr('x1', ml).attr('x2', W - mr).attr('y1', y(0)).attr('y2', y(0)).attr('stroke', 'var(--cds-chart-axis)');
+    svg.append('rect').attr('x', ml).attr('y', 0).attr('width', W - ml - mr).attr('height', H - 20).attr('fill', 'transparent')
+      .on('mousemove', (ev) => {
+        const [mx] = d3.pointer(ev);
+        const i = Math.max(0, Math.min(data.length - 1, Math.floor((mx - ml - x.step() * x.paddingOuter()) / x.step())));
+        const d = data[i];
+        g.selectAll('rect').attr('opacity', function () { return this.getAttribute('data-w') === d.week ? 1 : 0.5; });
+        tip.replaceChildren();
+        const line = (t, b) => { const l = document.createElement('div'); if (b != null) { const bb = document.createElement('b'); bb.textContent = b; l.append(t + ' ', bb); } else { l.className = 'd'; l.textContent = t; } tip.appendChild(l); };
+        line('Week of ' + niceDay(d.dt)); line('Leads', fmt.int(d.total)); LSTAT.forEach((k) => { if (d[k]) line(k, fmt.int(d[k])); });
+        tip.style.opacity = 1;
+        const px = (x(d.week) + x.bandwidth() / 2) / W * box.clientWidth; const tw = tip.offsetWidth;
+        tip.style.left = Math.max(0, Math.min(box.clientWidth - tw, px - tw / 2)) + 'px'; tip.style.top = '0px';
+      })
+      .on('mouseleave', () => { g.selectAll('rect').attr('opacity', 1); tip.style.opacity = 0; });
+  };
+
+  dash.onData(draw);
+  const hash = location.hash.slice(1);
+  if (CH[hash] && hash !== 'overview') showTab(hash); else dash.setLink('overview');
+})();
+</script>
+
+</div>
+</body>
+</html>
